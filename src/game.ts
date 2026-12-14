@@ -8,6 +8,8 @@ import type { Chapter, ChapterHooks } from './world/chapter'
 import { CutscenePlayer, TURNING_POINT_SCRIPT } from './cutscene/cutscene'
 import type { CutsceneScript } from './cutscene/cutscene'
 import { UI } from './ui/ui'
+import { createSceneComposer, type SceneComposer } from './world/postprocessing'
+import { setSharedAssetLibrary, type AssetLibrary } from './world/assetLibrary'
 
 /**
  * Game: owns the render loop, wires core state, world, input and UI together.
@@ -19,6 +21,7 @@ export class Game {
   private readonly clock = new THREE.Clock()
   private chapter: Chapter | null = null
   private chapterNumber = 0
+  private composer: SceneComposer | null = null
   private yaw = 0
   private pitch = 0.35
   private cutscene: CutscenePlayer | null = null
@@ -37,6 +40,11 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.1
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     container.appendChild(this.renderer.domElement)
 
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200)
@@ -61,6 +69,7 @@ export class Game {
     const w = window.innerWidth
     const h = window.innerHeight
     this.renderer.setSize(w, h)
+    this.composer?.setSize(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.ui.setOrientation(h > w)
@@ -71,6 +80,8 @@ export class Game {
     if (this.chapter && this.chapterNumber === n) return
     this.chapter = loadChapter(n, this.makeHooks(), this.camera)
     this.chapterNumber = n
+    this.composer?.dispose()
+    this.composer = createSceneComposer(this.renderer, this.chapter.scene, this.camera)
   }
 
   private makeHooks(): ChapterHooks {
@@ -133,6 +144,7 @@ export class Game {
     if (this.state.phase !== 'playing' || !this.chapter) return
     if (!this.chapter.player.canDash()) return
     this.chapter.player.startDash()
+    this.chapter.player.playDash()
     this.audio.play('dash')
     // Dash: a quick lunge in the facing direction.
     const lunge = 3
@@ -159,7 +171,8 @@ export class Game {
     }
 
     if (this.chapter) {
-      this.renderer.render(this.chapter.scene, this.camera)
+      if (this.composer) this.composer.render()
+      else this.renderer.render(this.chapter.scene, this.camera)
     }
   }
 
@@ -198,14 +211,18 @@ export class Game {
     this.disposed = true
     cancelAnimationFrame(this.rafId)
     this.audio.stopMusic()
+    this.composer?.dispose()
     window.removeEventListener('resize', this.onResize)
     window.removeEventListener('orientationchange', this.onResize)
     this.renderer.dispose()
   }
 }
 
-/** Boot: wire state, UI, audio and the game together. */
-export function boot(container: HTMLElement): Game {
+/** Boot: wire state, UI, audio and the game together over loaded assets. */
+export function boot(container: HTMLElement, library: AssetLibrary): Game {
+  // Entities build characters from the shared library by default.
+  setSharedAssetLibrary(library)
+
   const saveManager = new SaveManager()
   const state = new GameState(saveManager)
   const audio = new AudioManager()

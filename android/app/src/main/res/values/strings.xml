@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Осколки Неба</string>
+    <string name="title_activity_main">Осколки Неба</string>
+    <string name="package_name">ai.shardsofthesky.game</string>
+    <string name="custom_url_scheme">ai.shardsofthesky.game</string>
+</resources>

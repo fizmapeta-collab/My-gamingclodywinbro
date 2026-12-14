@@ -135,3 +135,38 @@ export const TURNING_POINT_SCRIPT: CutsceneScript = {
     { speaker: '', text: 'Пока Лира держала Осколок, маяк на краю неба угас навсегда.', duration: 3.5, cameraAngle: 3 },
   ],
 }
+
+
+/**
+ * Вступительная катсцена — the fall of the city, Lira's awakening and her
+ * keeper's oath. Plays over the chapter 1 scene at the start of a new game.
+ */
+export const INTRO_SCRIPT: CutsceneScript = {
+  id: 'intro',
+  title: 'Падение Элариона',
+  steps: [
+    { speaker: '', text: 'Небесный город Эларион был прикован цепями к самому небу.', duration: 3.5, cameraAngle: 0 },
+    { speaker: '', text: 'В ту ночь цепи лопнули — и город рассыпался на парящие острова.', duration: 3.5, cameraAngle: 0.8 },
+    { speaker: '', text: 'Из осколков поднялась Пустота, жадная и безмолвная.', duration: 3, cameraAngle: 1.6 },
+    { speaker: 'Лира', text: 'Холодно... Маяк? Маяк ещё горит?', duration: 3, cameraAngle: 2.4 },
+    { speaker: 'Лира', text: 'Смотрители не покидают своих постов. Я верну Осколки — все три.', duration: 3.5, cameraAngle: 3.2 },
+    { speaker: 'Лира', text: 'Клянусь огнём маяка: Сердце Неба снова забьётся.', duration: 3.5, cameraAngle: 4 },
+  ],
+}
+
+/**
+ * Финальная катсцена — after the Void falls in chapter 5: Lira's decision,
+ * the fate of the city. On its last step the credits begin to roll.
+ */
+export const FINAL_SCRIPT: CutsceneScript = {
+  id: 'final',
+  title: 'Сердце Неба',
+  steps: [
+    { speaker: 'Пустота', text: 'Я — город. Его память, его боль, его последний вздох.', duration: 3.5, cameraAngle: 0 },
+    { speaker: 'Лира', text: 'Ты не враг. Ты — то, что Эларион не смог забыть.', duration: 3.5, cameraAngle: 0.7 },
+    { speaker: 'Пустота', text: 'Тогда прими меня, смотрительница. Или потеряй всё.', duration: 3.5, cameraAngle: 1.4 },
+    { speaker: 'Лира', text: 'Принимаю. Возвращайся домой — в Сердце Неба.', duration: 3.5, cameraAngle: 2.1 },
+    { speaker: '', text: 'Пустота влилась в ядро, и маяки островов зажглись один за другим.', duration: 4, cameraAngle: 2.8 },
+    { speaker: 'Лира', text: 'Город вспомнил себя. С этого утра Эларион снова помнит небо.', duration: 4, cameraAngle: 3.5 },
+  ],
+}

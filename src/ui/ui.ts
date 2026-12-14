@@ -13,6 +13,8 @@ export interface UICallbacks {
   onPause: () => void
   /** Advance/skip the current cutscene; absent when no cutscene UI is wired. */
   onCutsceneAdvance?: () => void
+  /** Leave the credits back to the main menu. */
+  onCreditsToMenu: () => void
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -222,6 +224,36 @@ const STYLE = `
   color: #8899bb;
   text-shadow: 0 1px 3px #000;
 }
+.credits-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: rgba(10, 14, 26, 0.92);
+  display: flex;
+  justify-content: center;
+}
+.credits-viewport.hidden { display: none; }
+.credits-scroll {
+  position: absolute;
+  top: 0;
+  width: min(560px, 84%);
+  text-align: center;
+  animation: credits-roll 26s linear forwards;
+}
+.credits-scroll .title { margin: 40vh 0 24px; }
+.credits-line { font-size: 16px; color: #b8c4dd; margin: 8px 0; }
+.credits-role { font-size: 13px; color: #8899bb; text-transform: uppercase; letter-spacing: 2px; margin-top: 22px; }
+.credits-name { font-size: 17px; color: #ffd77a; margin: 4px 0; }
+@keyframes credits-roll {
+  from { transform: translateY(90vh); }
+  to { transform: translateY(-260vh); }
+}
+.credits-btn {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+}
 `
 
 export class UI {
@@ -239,6 +271,7 @@ export class UI {
   private readonly cutsceneSpeaker: HTMLElement
   private readonly cutsceneText: HTMLElement
   private readonly bossName: HTMLElement
+  private readonly creditsViewport: HTMLElement
   private readonly continueBtn: HTMLButtonElement
   private readonly joystick: HTMLElement
   private readonly knob: HTMLElement
@@ -330,13 +363,37 @@ export class UI {
     })
     this.cutsceneBar.append(this.cutsceneSpeaker, this.cutsceneText, cutHint)
 
+    // --- Credits ---
+    this.creditsViewport = el('div', 'credits-viewport hidden')
+    const creditsScroll = el('div', 'credits-scroll')
+    creditsScroll.appendChild(el('div', 'title', 'Осколки Неба'))
+    creditsScroll.appendChild(el('div', 'credits-line', 'Сердце Неба снова бьётся.'))
+    const credits: readonly { role: string; name: string }[] = [
+      { role: 'Сюжет и режиссура', name: 'Осколки Неба' },
+      { role: 'Движок и графика', name: 'Three.js · cel-shading' },
+      { role: 'Лира, смотрительница маяка', name: 'Голос — светлый шёпот маяка' },
+      { role: 'Хранитель Времени', name: 'Механизмы часовой башни' },
+      { role: 'Голос бездны', name: 'Эхо затопленного квартала' },
+      { role: 'Пустота', name: 'Память Элариона' },
+      { role: 'Модели', name: 'KayKit · Kenney · Quaternius (CC0)' },
+      { role: 'Музыка и звук', name: 'Процедурный WebAudio' },
+    ]
+    for (const c of credits) {
+      creditsScroll.appendChild(el('div', 'credits-role', c.role))
+      creditsScroll.appendChild(el('div', 'credits-name', c.name))
+    }
+    creditsScroll.appendChild(el('div', 'credits-line', 'Спасибо, что вернули городу его память.'))
+    const creditsBtn = el('button', 'btn credits-btn', 'В главное меню') as HTMLButtonElement
+    creditsBtn.addEventListener('click', () => this.cb.onCreditsToMenu())
+    this.creditsViewport.append(creditsScroll, creditsBtn)
+
     // --- Rotate overlay ---
     this.rotateOverlay = el('div', 'rotate-overlay')
     const icon = el('div', 'rotate-icon', '⟳')
     const hint = el('div', undefined, 'Поверните телефон горизонтально')
     this.rotateOverlay.append(icon, hint)
 
-    this.root.append(this.hud, this.menuPanel, this.pausePanel, this.deathPanel, this.cutsceneBar, this.rotateOverlay)
+    this.root.append(this.hud, this.menuPanel, this.pausePanel, this.deathPanel, this.cutsceneBar, this.creditsViewport, this.rotateOverlay)
     document.body.appendChild(this.root)
   }
 
@@ -368,6 +425,7 @@ export class UI {
     this.hud.classList.add('hidden')
     this.pausePanel.classList.add('hidden')
     this.deathPanel.classList.add('hidden')
+    this.creditsViewport.classList.add('hidden')
   }
 
   showPlaying(): void {
@@ -383,6 +441,26 @@ export class UI {
 
   showDead(): void {
     this.deathPanel.classList.remove('hidden')
+  }
+
+  showCredits(): void {
+    this.menuPanel.classList.add('hidden')
+    this.pausePanel.classList.add('hidden')
+    this.deathPanel.classList.add('hidden')
+    this.hud.classList.add('hidden')
+    this.hideBossBar()
+    this.hideCutsceneBar()
+    // Restart the roll animation on every return to the credits.
+    const scroll = this.creditsViewport.querySelector('.credits-scroll')
+    if (scroll instanceof HTMLElement) {
+      const next = scroll.cloneNode(true) as HTMLElement
+      scroll.replaceWith(next)
+    }
+    this.creditsViewport.classList.remove('hidden')
+  }
+
+  hideCredits(): void {
+    this.creditsViewport.classList.add('hidden')
   }
 
   setHealth(current: number, max: number): void {

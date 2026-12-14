@@ -3,9 +3,14 @@ import { AudioManager } from './core/audio'
 import { TouchController } from './core/input'
 import { SaveManager } from './core/save'
 import { GameState } from './core/gameState'
-import { loadChapter, cutsceneAfterChapter } from './world/chapterLoader'
+import { loadChapter, cutsceneAfterChapter, FINAL_CHAPTER } from './world/chapterLoader'
 import type { Chapter, ChapterHooks } from './world/chapter'
-import { CutscenePlayer, TURNING_POINT_SCRIPT } from './cutscene/cutscene'
+import {
+  CutscenePlayer,
+  FINAL_SCRIPT,
+  INTRO_SCRIPT,
+  TURNING_POINT_SCRIPT,
+} from './cutscene/cutscene'
 import type { CutsceneScript } from './cutscene/cutscene'
 import { UI } from './ui/ui'
 import { createSceneComposer, type SceneComposer } from './world/postprocessing'
@@ -106,12 +111,18 @@ export class Game {
   }
 
   /**
-   * After a chapter's boss: the turning-point cutscene (chapter 3), then the
-   * run advances. Chapters without a follow-up scene go straight to victory.
+   * After a chapter's boss: the scripted scene if there is one, then the run
+   * advances to the next chapter. The final chapter's scene leads into the
+   * credits instead.
    */
   private playPostChapterCutscene(): void {
     const script = cutsceneAfterChapter(this.chapterNumber)
+    if (script && this.chapterNumber === FINAL_CHAPTER) {
+      this.startCutscene(script, () => this.state.winGame())
+      return
+    }
     if (!script) {
+      this.state.advanceChapter()
       this.state.winChapter()
       return
     }
@@ -185,7 +196,25 @@ export class Game {
   playCutscene(id: string): void {
     if (id === 'turning-point') {
       this.startCutscene(TURNING_POINT_SCRIPT, () => this.state.winChapter())
+    } else if (id === 'intro') {
+      this.startCutscene(INTRO_SCRIPT, () => {})
+    } else if (id === 'final') {
+      // Same post-boss path as the real finale: the scene ends in the credits.
+      this.startCutscene(FINAL_SCRIPT, () => this.state.winGame())
     }
+  }
+
+  /**
+   * A brand-new run opens with the intro cutscene (per the spec), then the
+   * first chapter. QA deep links (?chapter=N) start chapters directly.
+   */
+  beginNewRun(): void {
+    this.startCutscene(INTRO_SCRIPT, () => {
+      if (this.state.phase === 'playing') this.startChapter()
+    })
+    // The chapter must exist under the cutscene so its scene renders behind
+    // the subtitles.
+    this.buildChapter()
   }
 
   private updateCamera(): void {
@@ -251,6 +280,10 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
       ui.showPaused()
     },
     onCutsceneAdvance: () => game.advanceCutscene(),
+    onCreditsToMenu: () => {
+      ui.hideCredits()
+      state.toMenu()
+    },
   })
 
   const game = new Game(state, ui, container)
@@ -282,6 +315,9 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
         ui.showMenu()
         ui.setHasSave(state.hasSave())
         break
+      case 'credits':
+        ui.showCredits()
+        break
     }
   })
 
@@ -294,10 +330,25 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
     state.newGame()
     game.startChapter()
     game.playCutscene('turning-point')
+  } else if (qaCutscene === 'final') {
+    state.newGame()
+    state.setChapter(FINAL_CHAPTER)
+    game.startChapter()
+    game.playCutscene('final')
+  } else if (qaCutscene === 'intro') {
+    state.newGame()
+    game.startChapter()
+    game.playCutscene('intro')
   } else if (Number.isInteger(qaChapter) && qaChapter >= 1) {
     state.newGame()
     state.setChapter(qaChapter)
     game.startChapter()
+  } else {
+    // A fresh start without QA params plays the intro (skip below with
+    // ?skipIntro=1 for headless checks).
+    state.newGame()
+    if (params.get('skipIntro') === '1') game.startChapter()
+    else game.beginNewRun()
   }
 
   // Touch wiring: joystick zone on the left, camera zone on the right half

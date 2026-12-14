@@ -71,6 +71,12 @@ export class GameState {
     this.setPhase('victory')
   }
 
+  /** The final boss has fallen: the credits follow the final cutscene. */
+  winGame(): void {
+    this.persist()
+    this.setPhase('credits')
+  }
+
   /** Moves the run to the next chapter and autosaves at its start. */
   advanceChapter(): void {
     this.run = { ...this.run, chapter: this.run.chapter + 1 }

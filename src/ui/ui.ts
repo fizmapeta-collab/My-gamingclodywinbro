@@ -254,6 +254,21 @@ const STYLE = `
   left: 50%;
   transform: translateX(-50%);
 }
+.damage-number {
+  position: absolute;
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffd77a;
+  text-shadow: 0 1px 4px #000;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: damage-float 0.8s ease-out forwards;
+}
+.damage-number.crit { color: #ff8866; font-size: 26px; }
+@keyframes damage-float {
+  0% { opacity: 1; margin-top: 0; }
+  100% { opacity: 0; margin-top: -48px; }
+}
 `
 
 export class UI {
@@ -272,10 +287,12 @@ export class UI {
   private readonly cutsceneText: HTMLElement
   private readonly bossName: HTMLElement
   private readonly creditsViewport: HTMLElement
+  private readonly damageLayer: HTMLElement
   private readonly continueBtn: HTMLButtonElement
   private readonly joystick: HTMLElement
   private readonly knob: HTMLElement
   private readonly soundBtn: HTMLButtonElement
+  private readonly damagePool: HTMLElement[] = []
   private soundOn = true
 
   constructor(private readonly cb: UICallbacks) {
@@ -394,7 +411,29 @@ export class UI {
     this.rotateOverlay.append(icon, hint)
 
     this.root.append(this.hud, this.menuPanel, this.pausePanel, this.deathPanel, this.cutsceneBar, this.creditsViewport, this.rotateOverlay)
+    this.damageLayer = el('div', 'hud')
+    this.root.appendChild(this.damageLayer)
     document.body.appendChild(this.root)
+  }
+
+  /**
+   * Floating damage number at a screen position (percent). Pooled DOM nodes:
+   * finished numbers are recycled instead of re-created.
+   */
+  spawnDamageNumber(xPercent: number, yPercent: number, text: string): void {
+    const pool = this.damagePool
+    let node = pool.pop()
+    if (!node) {
+      node = el('div', 'damage-number')
+    }
+    node.textContent = text
+    node.style.left = `${xPercent}%`
+    node.style.top = `${yPercent}%`
+    this.damageLayer.appendChild(node)
+    window.setTimeout(() => {
+      node!.remove()
+      if (pool.length < 24) pool.push(node!)
+    }, 800)
   }
 
   setProgress(label: string, current: number, total: number): void {

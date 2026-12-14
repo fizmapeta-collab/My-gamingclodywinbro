@@ -14,6 +14,7 @@ import {
 import type { CutsceneScript } from './cutscene/cutscene'
 import { UI } from './ui/ui'
 import { createSceneComposer, type SceneComposer } from './world/postprocessing'
+import { CombatVfx, cappedDpr } from './world/vfx'
 import { setSharedAssetLibrary, type AssetLibrary } from './world/assetLibrary'
 
 /**
@@ -34,6 +35,7 @@ export class Game {
   readonly touch: TouchController
   private readonly moveDir = { x: 0, y: 0 }
   private readonly audio = new AudioManager()
+  private readonly vfx: CombatVfx
   private rafId = 0
   private disposed = false
 
@@ -43,7 +45,7 @@ export class Game {
     container: HTMLElement,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(cappedDpr(window.devicePixelRatio, 2))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -53,6 +55,8 @@ export class Game {
     container.appendChild(this.renderer.domElement)
 
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200)
+
+    this.vfx = new CombatVfx(this.camera, ui)
 
     this.touch = new TouchController({
       onMove: (dir) => { this.moveDir.x = dir.x; this.moveDir.y = dir.y },
@@ -85,16 +89,20 @@ export class Game {
     if (this.chapter && this.chapterNumber === n) return
     this.chapter = loadChapter(n, this.makeHooks(), this.camera)
     this.chapterNumber = n
+    this.chapter.scene.add(this.vfx.group)
+    this.vfx.reset()
     this.composer?.dispose()
     this.composer = createSceneComposer(this.renderer, this.chapter.scene, this.camera)
   }
 
   private makeHooks(): ChapterHooks {
     return {
+      vfx: this.vfx,
       onPlayerHit: (damage) => {
         this.state.applyDamage(damage)
         this.audio.play('hurt')
         this.ui.setHealth(this.state.run.health, this.state.run.maxHealth)
+        this.vfx.shake(0.25, 0.2)
       },
       onProgress: (label, current, total) => this.ui.setProgress(label, current, total),
       onBossAppeared: (name) => this.ui.setBossName(name),
@@ -148,6 +156,7 @@ export class Game {
   private doAttack(): void {
     if (this.state.phase !== 'playing' || !this.chapter) return
     this.audio.play('attack')
+    this.vfx.swingTrail(this.chapter.player.root)
     this.chapter.attack()
   }
 
@@ -157,6 +166,7 @@ export class Game {
     this.chapter.player.startDash()
     this.chapter.player.playDash()
     this.audio.play('dash')
+    this.vfx.dashVortex(this.chapter.player.root.position)
     // Dash: a quick lunge in the facing direction.
     const lunge = 3
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
@@ -166,6 +176,7 @@ export class Game {
   private doAbility(): void {
     if (this.state.phase !== 'playing' || !this.chapter) return
     this.audio.play('boss')
+    this.chapter.player.abilityGlow()
     this.chapter.ability()
   }
 
@@ -177,7 +188,11 @@ export class Game {
     if (this.cutscene) {
       this.cutscene.tick(dt)
     } else if (this.state.phase === 'playing' && this.chapter) {
-      this.chapter.tick(dt, this.moveDir, this.yaw)
+      // Hit-stop freezes the sim; camera shake runs on real time.
+      this.vfx.cameraFx.tick(dt)
+      const scaled = dt * this.vfx.cameraFx.timeScale
+      this.chapter.tick(scaled, this.moveDir, this.yaw)
+      this.vfx.tick(scaled)
       this.updateCamera()
     }
 
@@ -227,6 +242,8 @@ export class Game {
       target.z + Math.cos(this.yaw) * Math.cos(this.pitch) * dist,
     )
     this.camera.position.lerp(camPos, 0.15)
+    this.camera.position.x += this.vfx.cameraFx.offsetX
+    this.camera.position.y += this.vfx.cameraFx.offsetY
     this.camera.lookAt(target.x, target.y + 1.5, target.z)
   }
 

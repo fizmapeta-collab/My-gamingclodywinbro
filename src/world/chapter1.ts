@@ -6,7 +6,7 @@ import { Sky } from './sky'
 import { WaterSurface } from './water'
 import { trySharedAssets, type AssetLibrary, type EnvironmentAssetName } from './assetLibrary'
 import type { ChapterHooks } from './chapter'
-import { clampToRadius, movePlayerRoot } from './chapter'
+import { clampToRadius, damageEnemy, movePlayerRoot } from './chapter'
 import type { Vec2 } from '../core/input'
 
 const ARENA_RADIUS = 24
@@ -268,12 +268,12 @@ export class Chapter1 {
     }
     if (nearest) {
       this.sparks.burst(nearest.root.position)
-      const dead = nearest.takeDamage(20)
-      if (dead) this.removeEnemy(nearest)
+      const dead = damageEnemy(nearest, 20, this.hooks)
+      if (dead) this.removeEnemy(nearest, true)
     }
   }
 
-  private removeEnemy(target: Enemy): void {
+  private removeEnemy(target: Enemy, dissolveHandled = false): void {
     if (target === this.boss) {
       this.scene.remove(target.root)
       this.boss = null
@@ -282,7 +282,8 @@ export class Chapter1 {
     }
     const idx = this.enemies.indexOf(target)
     if (idx >= 0) this.enemies.splice(idx, 1)
-    this.scene.remove(target.root)
+    // The dissolve effect owns removing the root when it played.
+    if (!dissolveHandled) this.scene.remove(target.root)
     if (this.enemies.length === 0) {
       if (this.wave < this.totalWaves) {
         this.spawnTimer = 1.5
@@ -299,7 +300,8 @@ export class Chapter1 {
     for (const e of [...targets]) {
       if (e.root.position.distanceTo(this.player.root.position) <= radius) {
         this.sparks.burst(e.root.position, 10)
-        if (e.takeDamage(35)) this.removeEnemy(e)
+        const dead = damageEnemy(e, 35, this.hooks, true)
+        if (dead) this.removeEnemy(e, true)
       }
     }
   }
@@ -308,6 +310,8 @@ export class Chapter1 {
     // Player movement relative to camera yaw.
     const moved = movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
     this.player.setLocomotion(moved ? 6 : 0)
+    // Light footprints while sprinting.
+    if (moved) this.hooks.vfx?.runTrail(this.player.root.position)
 
     // Keep the player on the island.
     clampToRadius(this.player.root, ARENA_RADIUS)

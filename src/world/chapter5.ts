@@ -11,8 +11,9 @@ import {
   type VoidGuise,
 } from './entities'
 import type { ChapterHooks } from './chapter'
-import { clampToRadius, movePlayerRoot } from './chapter'
+import { clampToRadius, damageEnemy, movePlayerRoot } from './chapter'
 import { resolveLanding, type Platform } from './platforming'
+import { GroundSlam } from './vfx'
 import type { Vec2 } from '../core/input'
 
 const CORE_RADIUS = 20
@@ -42,6 +43,8 @@ export class Chapter5 {
   private bossSpawned = false
   private boss: VoidHeart | null = null
   private spawnTimer = 0
+  /** The Void's telegraphed slam: a glowing zone, then the strike. */
+  private readonly bossSlam = new GroundSlam({ interval: 4.5, radius: 3.6, damage: 20, warn: 1.1 })
 
   constructor(
     private readonly hooks: ChapterHooks,
@@ -185,12 +188,12 @@ export class Chapter5 {
       }
     }
     if (nearest) {
-      const dead = nearest.takeDamage(20)
-      if (dead) this.removeEnemy(nearest)
+      const dead = damageEnemy(nearest, 20, this.hooks)
+      if (dead) this.removeEnemy(nearest, true)
     }
   }
 
-  private removeEnemy(target: Enemy): void {
+  private removeEnemy(target: Enemy, dissolveHandled = false): void {
     if (target === this.boss) {
       this.scene.remove(target.root)
       this.boss = null
@@ -199,7 +202,8 @@ export class Chapter5 {
     }
     const idx = this.enemies.indexOf(target)
     if (idx >= 0) this.enemies.splice(idx, 1)
-    this.scene.remove(target.root)
+    // The dissolve effect owns removing the root when it played.
+    if (!dissolveHandled) this.scene.remove(target.root)
     if (this.enemies.length === 0) {
       if (this.ring < this.totalRings) {
         this.spawnTimer = 1.5
@@ -214,7 +218,8 @@ export class Chapter5 {
     const targets = this.boss ? [...this.enemies, this.boss] : this.enemies
     for (const e of [...targets]) {
       if (e.root.position.distanceTo(this.player.root.position) <= radius) {
-        if (e.takeDamage(35)) this.removeEnemy(e)
+        const dead = damageEnemy(e, 35, this.hooks, true)
+        if (dead) this.removeEnemy(e, true)
       }
     }
   }
@@ -254,8 +259,15 @@ export class Chapter5 {
       e.tick(dt, this.player.root.position, (damage) => this.hooks.onPlayerHit(damage))
     }
     if (this.boss) {
+      // Phase 2 erupts: particle burst, double shockwave, shake, hit-stop.
+      if (this.boss.phase === 2 && !this.phase2Flared) {
+        this.phase2Flared = true
+        this.hooks.vfx?.voidPhaseBurst(this.boss.root.position)
+      }
       this.boss.tick(dt, this.player.root.position, (damage) => this.hooks.onPlayerHit(damage))
       this.hooks.onBossHp(this.boss.hp, this.boss.maxHp)
+      // The Void slams the ground: a telegraphed zone, then the strike.
+      this.bossSlam.tick(dt, this.player.root.position, this.hooks.vfx, (d) => this.hooks.onPlayerHit(d))
       // The boss surface reveals its current phase to the HUD nameplate.
       const label = this.boss.phase === 2 ? 'Пустота — второе обличье' : 'Пустота — пробуждение'
       if (this.bossAnnounced !== label) {
@@ -271,4 +283,5 @@ export class Chapter5 {
   }
 
   private bossAnnounced = ''
+  private phase2Flared = false
 }

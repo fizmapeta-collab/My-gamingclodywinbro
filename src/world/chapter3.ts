@@ -9,7 +9,7 @@ import {
   TimeKeeper,
 } from './entities'
 import type { ChapterHooks } from './chapter'
-import { clampToRadius, movePlayerRoot } from './chapter'
+import { clampToRadius, damageEnemy, movePlayerRoot } from './chapter'
 import { resolveLanding, type Platform } from './platforming'
 import type { Vec2 } from '../core/input'
 
@@ -175,12 +175,12 @@ export class Chapter3 {
       }
     }
     if (nearest) {
-      const dead = nearest.takeDamage(20)
-      if (dead) this.removeEnemy(nearest)
+      const dead = damageEnemy(nearest, 20, this.hooks)
+      if (dead) this.removeEnemy(nearest, true)
     }
   }
 
-  private removeEnemy(target: Enemy): void {
+  private removeEnemy(target: Enemy, dissolveHandled = false): void {
     if (target === this.boss) {
       this.scene.remove(target.root)
       this.boss = null
@@ -189,7 +189,8 @@ export class Chapter3 {
     }
     const idx = this.enemies.indexOf(target)
     if (idx >= 0) this.enemies.splice(idx, 1)
-    this.scene.remove(target.root)
+    // The dissolve effect owns removing the root when it played.
+    if (!dissolveHandled) this.scene.remove(target.root)
     if (this.enemies.length === 0) {
       if (this.ring < this.totalRings) {
         this.spawnTimer = 1.5
@@ -204,7 +205,8 @@ export class Chapter3 {
     const targets = this.boss ? [...this.enemies, this.boss] : this.enemies
     for (const e of [...targets]) {
       if (e.root.position.distanceTo(this.player.root.position) <= radius) {
-        if (e.takeDamage(35)) this.removeEnemy(e)
+        const dead = damageEnemy(e, 35, this.hooks, true)
+        if (dead) this.removeEnemy(e, true)
       }
     }
   }
@@ -220,7 +222,8 @@ export class Chapter3 {
       spoke.rotation.y = -angle
     }
 
-    movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
+    const moved = movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
+    if (moved) this.hooks.vfx?.runTrail(this.player.root.position)
 
     // Vertical: gravity and landings resolved against ring floors and steps.
     const prevY = this.player.root.position.y

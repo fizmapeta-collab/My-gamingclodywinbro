@@ -71,6 +71,17 @@ export class GameState {
     this.setPhase('victory')
   }
 
+  /** Moves the run to the next chapter and autosaves at its start. */
+  advanceChapter(): void {
+    this.run = { ...this.run, chapter: this.run.chapter + 1 }
+    this.persist()
+  }
+
+  /** QA affordance: jumps the current run to a chapter (URL ?chapter=N). */
+  setChapter(n: number): void {
+    if (n >= 1) this.run = { ...this.run, chapter: n }
+  }
+
   toMenu(): void {
     this.persist()
     this.setPhase('menu')

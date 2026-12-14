@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import type { Vec2 } from '../core/input'
-import type { Player } from './entities'
+import type { Enemy, Player } from './entities'
+import type { ChapterVfx } from './vfx'
 
 /** Hooks a chapter calls back into the game/UI layer through. */
 export interface ChapterHooks {
+  /** Shared VFX engine; absent in headless tests that skip effects. */
+  readonly vfx?: ChapterVfx
   onPlayerHit: (damage: number) => void
   onProgress: (label: string, current: number, total: number) => void
   onBossAppeared: (name: string) => void
@@ -20,6 +23,29 @@ export interface Chapter {
   attack(): void
   ability(): void
   tick(dt: number, moveDir: Vec2, yaw: number): void
+}
+
+/**
+ * Applies damage to an enemy with the full VFX set: hit sparks, a floating
+ * damage number and, on death, the dissolve (which then owns removing the
+ * root from the scene). `heavy` adds a shockwave ring and hit-stop.
+ */
+export function damageEnemy(
+  enemy: Enemy,
+  amount: number,
+  hooks: ChapterHooks,
+  heavy = false,
+): boolean {
+  const vfx = hooks.vfx
+  vfx?.hitSparks(enemy.root.position)
+  vfx?.damageNumber(enemy.root.position, amount)
+  const dead = enemy.takeDamage(amount)
+  if (dead) vfx?.dissolve(enemy.root)
+  if (heavy) {
+    vfx?.shockwave(enemy.root.position, 0xffd77a)
+    vfx?.hitStop(0.06)
+  }
+  return dead
 }
 
 /** Applies camera-relative stick movement to the player root. Returns true when the player moved. */

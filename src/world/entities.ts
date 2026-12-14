@@ -37,7 +37,9 @@ export class Player {
   readonly root: THREE.Group
   readonly rig: CharacterRig
   private readonly staffTip: THREE.PointLight
+  private readonly lantern: THREE.Mesh
   private dashCooldown = 0
+  private glowRemaining = 0
 
   constructor(kit: CelShadingKit) {
     this.root = new THREE.Group()
@@ -62,6 +64,7 @@ export class Player {
       kit.material(0xffd77a, 0xffaa33),
     )
     lantern.name = 'lantern'
+    this.lantern = lantern
     lanternRig.add(lantern)
     this.staffTip = new THREE.PointLight(0xffc46b, 2.5, 12)
     lanternRig.add(this.staffTip)
@@ -97,21 +100,34 @@ export class Player {
     this.rig.play('dash')
   }
 
-  tick(dt: number): void {
-    this.dashCooldown = Math.max(0, this.dashCooldown - dt)
-    this.rig.update(dt)
-    // One-shot actions fall back to idle; the next setLocomotion refines it.
-    if (this.rig.oneShotFinished()) this.rig.play('idle')
-    // Lantern sway — cheap idle life.
-    this.staffTip.intensity = 2.5 + Math.sin(performance.now() * 0.004) * 0.5
-  }
-
   canDash(): boolean {
     return this.dashCooldown <= 0
   }
 
   startDash(): void {
     this.dashCooldown = 1.2
+  }
+
+  /** Sky Lantern flare: the lantern flares up for a moment when the ability fires. */
+  abilityGlow(): void {
+    this.glowRemaining = 0.8
+  }
+
+  get abilityGlowActive(): boolean {
+    return this.glowRemaining > 0
+  }
+
+  tick(dt: number): void {
+    this.dashCooldown = Math.max(0, this.dashCooldown - dt)
+    this.glowRemaining = Math.max(0, this.glowRemaining - dt)
+    this.rig.update(dt)
+    // One-shot actions fall back to idle; the next setLocomotion refines it.
+    if (this.rig.oneShotFinished()) this.rig.play('idle')
+    // Lantern sway — cheap idle life — plus the ability flare.
+    const flare = this.glowRemaining > 0 ? 1 + this.glowRemaining * 4 : 1
+    this.staffTip.intensity = (2.5 + Math.sin(performance.now() * 0.004) * 0.5) * flare
+    const glowPulse = 1 + Math.sin(performance.now() * 0.004) * 0.08
+    this.lantern.scale.setScalar(glowPulse * flare)
   }
 }
 

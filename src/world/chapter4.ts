@@ -9,8 +9,9 @@ import {
   Player,
 } from './entities'
 import type { ChapterHooks } from './chapter'
-import { clampToRadius, movePlayerRoot } from './chapter'
+import { clampToRadius, damageEnemy, movePlayerRoot } from './chapter'
 import { resolveLanding, type Platform } from './platforming'
+import { GroundSlam } from './vfx'
 import { WaterSurface } from './water'
 import type { Vec2 } from '../core/input'
 
@@ -103,6 +104,8 @@ export class Chapter4 {
   private bossSpawned = false
   private boss: AbyssVoice | null = null
   private spawnTimer = 0
+  /** The Abyss Voice's telegraphed slam: a glowing zone, then the strike. */
+  private readonly bossSlam = new GroundSlam({ interval: 5, radius: 3.2, damage: 18, warn: 1.2 })
 
   constructor(
     private readonly hooks: ChapterHooks,
@@ -229,12 +232,12 @@ export class Chapter4 {
       }
     }
     if (nearest) {
-      const dead = nearest.takeDamage(20)
-      if (dead) this.removeEnemy(nearest)
+      const dead = damageEnemy(nearest, 20, this.hooks)
+      if (dead) this.removeEnemy(nearest, true)
     }
   }
 
-  private removeEnemy(target: Enemy): void {
+  private removeEnemy(target: Enemy, dissolveHandled = false): void {
     if (target === this.boss) {
       this.scene.remove(target.root)
       this.boss = null
@@ -243,7 +246,8 @@ export class Chapter4 {
     }
     const idx = this.enemies.indexOf(target)
     if (idx >= 0) this.enemies.splice(idx, 1)
-    this.scene.remove(target.root)
+    // The dissolve effect owns removing the root when it played.
+    if (!dissolveHandled) this.scene.remove(target.root)
     if (this.enemies.length === 0) {
       if (this.wave < this.totalWaves) {
         this.spawnTimer = 1.5
@@ -259,7 +263,8 @@ export class Chapter4 {
     const targets = this.boss ? [...this.enemies, this.boss] : this.enemies
     for (const e of [...targets]) {
       if (e.root.position.distanceTo(this.player.root.position) <= radius) {
-        if (e.takeDamage(35)) this.removeEnemy(e)
+        const dead = damageEnemy(e, 35, this.hooks, true)
+        if (dead) this.removeEnemy(e, true)
       }
     }
   }
@@ -308,6 +313,8 @@ export class Chapter4 {
     if (this.boss) {
       this.boss.tick(dt, this.player.root.position, (damage) => this.hooks.onPlayerHit(damage))
       this.hooks.onBossHp(this.boss.hp, this.boss.maxHp)
+      // The Voice slams the ground: a telegraphed zone, then the strike.
+      this.bossSlam.tick(dt, this.player.root.position, this.hooks.vfx, (d) => this.hooks.onPlayerHit(d))
     }
 
     if (this.spawnTimer > 0) {

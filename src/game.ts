@@ -3,6 +3,7 @@ import { AudioManager } from './core/audio'
 import { TouchController } from './core/input'
 import { SaveManager } from './core/save'
 import { GameState } from './core/gameState'
+import { VoiceOver, loadVoicePref, saveVoicePref } from './core/voice'
 import { loadChapter, cutsceneAfterChapter, FINAL_CHAPTER } from './world/chapterLoader'
 import type { Chapter, ChapterHooks } from './world/chapter'
 import {
@@ -36,6 +37,7 @@ export class Game {
   private readonly moveDir = { x: 0, y: 0 }
   private readonly audio = new AudioManager()
   private readonly vfx: CombatVfx
+  private readonly voice = new VoiceOver()
   private rafId = 0
   private disposed = false
 
@@ -143,14 +145,30 @@ export class Game {
   /** Starts playback; `onDone` decides what follows the last subtitle. */
   private startCutscene(script: CutsceneScript, onDone: () => void): void {
     this.cutscene = new CutscenePlayer({
-      onStep: (step) => this.ui.showCutsceneStep(step.speaker, step.text),
+      onStep: (step) => {
+        this.ui.showCutsceneStep(step.speaker, step.text)
+        this.voice.speak(step.speaker, step.text)
+      },
       onDone: () => {
         this.ui.hideCutsceneBar()
+        this.voice.cancel()
         this.cutscene = null
         onDone()
       },
     })
     this.cutscene.play(script)
+  }
+
+  /** Menu toggle: switches the voice-over and persists the preference. */
+  setVoiceEnabled(on: boolean): void {
+    this.voice.enabled = on
+    if (!on) this.voice.cancel()
+    saveVoicePref(on)
+  }
+
+  /** Silence the current line (pause, interruption). */
+  cancelVoice(): void {
+    this.voice.cancel()
   }
 
   private doAttack(): void {
@@ -287,6 +305,7 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
     },
     onResume: () => state.resume(),
     onToggleSound: (enabled) => audio.setEnabled(enabled),
+    onToggleVoice: (enabled) => game.setVoiceEnabled(enabled),
     onToMenu: () => state.toMenu(),
     onRespawn: () => state.respawnAtCheckpoint(),
     onAttack: () => {},
@@ -294,6 +313,7 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
     onAbility: () => {},
     onPause: () => {
       state.pause()
+      game.cancelVoice()
       ui.showPaused()
     },
     onCutsceneAdvance: () => game.advanceCutscene(),
@@ -341,6 +361,11 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
   ui.setHasSave(state.hasSave())
   ui.showMenu()
   ui.setOrientation(window.innerHeight > window.innerWidth)
+  // The voice preference is read once and applied to both the Game (voice
+  // playback) and the UI (menu toggle state).
+  const voiceEnabled = loadVoicePref()
+  ui.setVoiceEnabled(voiceEnabled)
+  game.setVoiceEnabled(voiceEnabled)
 
   // QA deep links: play the requested cutscene without manual progression.
   if (qaCutscene === 'turning-point') {

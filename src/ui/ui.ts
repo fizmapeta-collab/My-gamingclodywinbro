@@ -5,6 +5,8 @@ export interface UICallbacks {
   onNewGame: () => void
   onResume: () => void
   onToggleSound: (enabled: boolean) => void
+  /** Cutscene voice-over on/off from the menu. */
+  onToggleVoice: (enabled: boolean) => void
   onToMenu: () => void
   onRespawn: () => void
   onAttack: () => void
@@ -293,7 +295,9 @@ export class UI {
   private readonly knob: HTMLElement
   private readonly soundBtn: HTMLButtonElement
   private readonly damagePool: HTMLElement[] = []
+  private readonly voiceBtn: HTMLButtonElement
   private soundOn = true
+  private voiceOn = true
 
   constructor(private readonly cb: UICallbacks) {
     const style = document.createElement('style')
@@ -345,7 +349,13 @@ export class UI {
     const newGameBtn = el('button', 'btn secondary', 'Новая игра')
     this.continueBtn.addEventListener('click', () => this.cb.onContinue())
     newGameBtn.addEventListener('click', () => this.cb.onNewGame())
-    this.menuPanel.append(title, subtitle, this.continueBtn, newGameBtn)
+    this.voiceBtn = el('button', 'btn secondary', 'Озвучка: вкл') as HTMLButtonElement
+    this.voiceBtn.addEventListener('click', () => {
+      this.voiceOn = !this.voiceOn
+      this.voiceBtn.textContent = this.voiceOn ? 'Озвучка: вкл' : 'Озвучка: выкл'
+      this.cb.onToggleVoice(this.voiceOn)
+    })
+    this.menuPanel.append(title, subtitle, this.continueBtn, newGameBtn, this.voiceBtn)
 
     // --- Pause ---
     this.pausePanel = el('div', 'panel hidden')
@@ -457,6 +467,12 @@ export class UI {
 
   setHasSave(has: boolean): void {
     this.continueBtn.disabled = !has
+  }
+
+  /** Syncs the menu voice toggle with the persisted preference. */
+  setVoiceEnabled(enabled: boolean): void {
+    this.voiceOn = enabled
+    this.voiceBtn.textContent = enabled ? 'Озвучка: вкл' : 'Озвучка: выкл'
   }
 
   showMenu(): void {

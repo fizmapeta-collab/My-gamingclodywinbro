@@ -11,6 +11,8 @@ export interface UICallbacks {
   onDash: () => void
   onAbility: () => void
   onPause: () => void
+  /** Advance/skip the current cutscene; absent when no cutscene UI is wired. */
+  onCutsceneAdvance?: () => void
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -189,6 +191,37 @@ const STYLE = `
   0%, 100% { transform: rotate(0deg); }
   50% { transform: rotate(90deg); }
 }
+.cutscene-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 28px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0 24px;
+  pointer-events: auto;
+}
+.cutscene-bar.visible { display: flex; }
+.cutscene-speaker {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffd77a;
+  text-shadow: 0 1px 4px #000;
+}
+.cutscene-text {
+  font-size: 18px;
+  color: #fff;
+  text-shadow: 0 1px 6px #000;
+  text-align: center;
+  max-width: 720px;
+}
+.cutscene-hint {
+  font-size: 12px;
+  color: #8899bb;
+  text-shadow: 0 1px 3px #000;
+}
 `
 
 export class UI {
@@ -202,6 +235,10 @@ export class UI {
   private readonly bossBar: HTMLElement
   private readonly bossFill: HTMLElement
   private readonly rotateOverlay: HTMLElement
+  private readonly cutsceneBar: HTMLElement
+  private readonly cutsceneSpeaker: HTMLElement
+  private readonly cutsceneText: HTMLElement
+  private readonly bossName: HTMLElement
   private readonly continueBtn: HTMLButtonElement
   private readonly joystick: HTMLElement
   private readonly knob: HTMLElement
@@ -227,11 +264,11 @@ export class UI {
     topbar.append(hpBar, this.waveLabel, pauseBtn)
 
     this.bossBar = el('div', 'boss-bar')
-    const bossLabel = el('div', 'label', 'Страж ворот')
+    this.bossName = el('div', 'label', '')
     const bossTrack = el('div', 'track')
     this.bossFill = el('div', 'fill')
     bossTrack.appendChild(this.bossFill)
-    this.bossBar.append(bossLabel, bossTrack)
+    this.bossBar.append(this.bossName, bossTrack)
 
     // Left joystick.
     this.joystick = el('div', 'joystick')
@@ -282,14 +319,44 @@ export class UI {
     respawnBtn.addEventListener('click', () => this.cb.onRespawn())
     this.deathPanel.append(deathTitle, respawnBtn)
 
+    // --- Cutscene subtitles (over the live engine render) ---
+    this.cutsceneBar = el('div', 'cutscene-bar')
+    this.cutsceneSpeaker = el('div', 'cutscene-speaker', '')
+    this.cutsceneText = el('div', 'cutscene-text', '')
+    const cutHint = el('div', 'cutscene-hint', 'Коснитесь, чтобы продолжить')
+    cutHint.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      this.cb.onCutsceneAdvance?.()
+    })
+    this.cutsceneBar.append(this.cutsceneSpeaker, this.cutsceneText, cutHint)
+
     // --- Rotate overlay ---
     this.rotateOverlay = el('div', 'rotate-overlay')
     const icon = el('div', 'rotate-icon', '⟳')
     const hint = el('div', undefined, 'Поверните телефон горизонтально')
     this.rotateOverlay.append(icon, hint)
 
-    this.root.append(this.hud, this.menuPanel, this.pausePanel, this.deathPanel, this.rotateOverlay)
+    this.root.append(this.hud, this.menuPanel, this.pausePanel, this.deathPanel, this.cutsceneBar, this.rotateOverlay)
     document.body.appendChild(this.root)
+  }
+
+  setProgress(label: string, current: number, total: number): void {
+    this.waveLabel.textContent = `${label} ${current}/${total}`
+  }
+
+  setBossName(name: string): void {
+    this.bossName.textContent = name
+  }
+
+  showCutsceneStep(speaker: string, text: string): void {
+    this.cutsceneSpeaker.textContent = speaker
+    this.cutsceneText.textContent = text
+    this.cutsceneBar.classList.add('visible')
+    this.hud.classList.add('hidden')
+  }
+
+  hideCutsceneBar(): void {
+    this.cutsceneBar.classList.remove('visible')
   }
 
   setHasSave(has: boolean): void {
@@ -324,7 +391,7 @@ export class UI {
   }
 
   setWave(wave: number, total: number): void {
-    this.waveLabel.textContent = `Волна ${wave}/${total}`
+    this.setProgress('Волна', wave, total)
   }
 
   setBossHp(hp: number, max: number): void {

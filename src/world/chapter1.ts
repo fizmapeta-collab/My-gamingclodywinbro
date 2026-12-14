@@ -1,15 +1,9 @@
 import * as THREE from 'three'
 import { applySkyFog } from './celShading'
 import { CelShadingKit, DustParticles, Enemy, GateWarden, Player } from './entities'
+import type { ChapterHooks } from './chapter'
+import { clampToRadius, movePlayerRoot } from './chapter'
 import type { Vec2 } from '../core/input'
-
-export interface ChapterHooks {
-  onPlayerHit: (damage: number) => void
-  onWaveChanged: (wave: number, total: number) => void
-  onBossHp: (hp: number, max: number) => void
-  onBossDefeated: () => void
-  onShardCollected: () => void
-}
 
 const ARENA_RADIUS = 24
 
@@ -95,7 +89,7 @@ export class Chapter1 {
 
   private spawnWave(): void {
     this.wave += 1
-    this.hooks.onWaveChanged(this.wave, this.totalWaves)
+    this.hooks.onProgress('Волна', this.wave, this.totalWaves)
     const count = 2 + this.wave
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2
@@ -111,6 +105,7 @@ export class Chapter1 {
     this.boss = new GateWarden(this.kit)
     this.boss.root.position.set(0, 0, -8)
     this.scene.add(this.boss.root)
+    this.hooks.onBossAppeared('Страж ворот')
     this.hooks.onBossHp(this.boss.hp, this.boss.maxHp)
   }
 
@@ -165,29 +160,10 @@ export class Chapter1 {
 
   tick(dt: number, moveDir: Vec2, yaw: number): void {
     // Player movement relative to camera yaw.
-    const speed = 6
-    const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))
-    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw))
-    const vel = new THREE.Vector3()
-      .addScaledVector(forward, -moveDir.y)
-      .addScaledVector(right, moveDir.x)
-    if (vel.lengthSq() > 0) {
-      vel.normalize().multiplyScalar(speed * dt)
-      this.player.root.position.add(vel)
-      this.player.root.lookAt(
-        this.player.root.position.x + vel.x * 10,
-        this.player.root.position.y,
-        this.player.root.position.z + vel.z * 10,
-      )
-    }
+    movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
 
     // Keep the player on the island.
-    const horiz = new THREE.Vector2(this.player.root.position.x, this.player.root.position.z)
-    if (horiz.length() > ARENA_RADIUS) {
-      horiz.normalize().multiplyScalar(ARENA_RADIUS)
-      this.player.root.position.x = horiz.x
-      this.player.root.position.z = horiz.y
-    }
+    clampToRadius(this.player.root, ARENA_RADIUS)
 
     this.player.tick(dt)
     this.dust.tick(dt)

@@ -3,7 +3,10 @@ import { AudioManager } from './core/audio'
 import { TouchController } from './core/input'
 import { SaveManager } from './core/save'
 import { GameState } from './core/gameState'
-import { Chapter1 } from './world/chapter1'
+import { loadChapter, cutsceneAfterChapter } from './world/chapterLoader'
+import type { Chapter, ChapterHooks } from './world/chapter'
+import { CutscenePlayer, TURNING_POINT_SCRIPT } from './cutscene/cutscene'
+import type { CutsceneScript } from './cutscene/cutscene'
 import { UI } from './ui/ui'
 
 /**
@@ -14,10 +17,11 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer
   private readonly camera: THREE.PerspectiveCamera
   private readonly clock = new THREE.Clock()
-  private chapter: Chapter1 | null = null
-  private chapterBuilt = false
+  private chapter: Chapter | null = null
+  private chapterNumber = 0
   private yaw = 0
   private pitch = 0.35
+  private cutscene: CutscenePlayer | null = null
   /** Public so boot can wire DOM pointer events to it. */
   readonly touch: TouchController
   private readonly moveDir = { x: 0, y: 0 }
@@ -63,28 +67,60 @@ export class Game {
   }
 
   private buildChapter(): void {
-    if (this.chapterBuilt) return
-    this.chapter = new Chapter1(
-      {
-        onPlayerHit: (damage) => {
-          this.state.applyDamage(damage)
-          this.audio.play('hurt')
-          this.ui.setHealth(this.state.run.health, this.state.run.maxHealth)
-        },
-        onWaveChanged: (wave, total) => this.ui.setWave(wave, total),
-        onBossHp: (hp, max) => this.ui.setBossHp(hp, max),
-        onBossDefeated: () => {
-          this.ui.hideBossBar()
-          this.state.collectShard()
-          this.state.persist()
-          this.audio.play('shard')
-          this.state.winChapter()
-        },
-        onShardCollected: () => {},
+    const n = this.state.run.chapter
+    if (this.chapter && this.chapterNumber === n) return
+    this.chapter = loadChapter(n, this.makeHooks(), this.camera)
+    this.chapterNumber = n
+  }
+
+  private makeHooks(): ChapterHooks {
+    return {
+      onPlayerHit: (damage) => {
+        this.state.applyDamage(damage)
+        this.audio.play('hurt')
+        this.ui.setHealth(this.state.run.health, this.state.run.maxHealth)
       },
-      this.camera,
-    )
-    this.chapterBuilt = true
+      onProgress: (label, current, total) => this.ui.setProgress(label, current, total),
+      onBossAppeared: (name) => this.ui.setBossName(name),
+      onBossHp: (hp, max) => this.ui.setBossHp(hp, max),
+      onBossDefeated: () => {
+        this.ui.hideBossBar()
+        this.state.collectShard()
+        this.state.persist()
+        this.audio.play('shard')
+        this.playPostChapterCutscene()
+      },
+      onShardCollected: () => {},
+    }
+  }
+
+  /**
+   * After a chapter's boss: the turning-point cutscene (chapter 3), then the
+   * run advances. Chapters without a follow-up scene go straight to victory.
+   */
+  private playPostChapterCutscene(): void {
+    const script = cutsceneAfterChapter(this.chapterNumber)
+    if (!script) {
+      this.state.winChapter()
+      return
+    }
+    this.startCutscene(script, () => {
+      this.state.advanceChapter()
+      this.state.winChapter()
+    })
+  }
+
+  /** Starts playback; `onDone` decides what follows the last subtitle. */
+  private startCutscene(script: CutsceneScript, onDone: () => void): void {
+    this.cutscene = new CutscenePlayer({
+      onStep: (step) => this.ui.showCutsceneStep(step.speaker, step.text),
+      onDone: () => {
+        this.ui.hideCutsceneBar()
+        this.cutscene = null
+        onDone()
+      },
+    })
+    this.cutscene.play(script)
   }
 
   private doAttack(): void {
@@ -115,13 +151,27 @@ export class Game {
     this.rafId = requestAnimationFrame(this.loop)
     const dt = Math.min(this.clock.getDelta(), 0.1)
 
-    if (this.state.phase === 'playing' && this.chapter) {
+    if (this.cutscene) {
+      this.cutscene.tick(dt)
+    } else if (this.state.phase === 'playing' && this.chapter) {
       this.chapter.tick(dt, this.moveDir, this.yaw)
       this.updateCamera()
     }
 
     if (this.chapter) {
       this.renderer.render(this.chapter.scene, this.camera)
+    }
+  }
+
+  /** Tap on the subtitle bar: skip the whole scene (mobile-friendly). */
+  advanceCutscene(): void {
+    this.cutscene?.skip()
+  }
+
+  /** QA affordance: plays a named cutscene over the current scene. */
+  playCutscene(id: string): void {
+    if (id === 'turning-point') {
+      this.startCutscene(TURNING_POINT_SCRIPT, () => this.state.winChapter())
     }
   }
 
@@ -183,9 +233,16 @@ export function boot(container: HTMLElement): Game {
       state.pause()
       ui.showPaused()
     },
+    onCutsceneAdvance: () => game.advanceCutscene(),
   })
 
   const game = new Game(state, ui, container)
+
+  // QA affordance: ?chapter=N starts a new run at chapter N; ?cutscene=<id>
+  // plays that cutscene immediately (used by tests and screenshots).
+  const params = new URLSearchParams(window.location.search)
+  const qaChapter = Number.parseInt(params.get('chapter') ?? '', 10)
+  const qaCutscene = params.get('cutscene')
 
   // UI follows the state machine: one listener drives all panel visibility.
   state.onPhaseChange((phase) => {
@@ -214,6 +271,17 @@ export function boot(container: HTMLElement): Game {
   ui.setHasSave(state.hasSave())
   ui.showMenu()
   ui.setOrientation(window.innerHeight > window.innerWidth)
+
+  // QA deep links: play the requested cutscene without manual progression.
+  if (qaCutscene === 'turning-point') {
+    state.newGame()
+    game.startChapter()
+    game.playCutscene('turning-point')
+  } else if (Number.isInteger(qaChapter) && qaChapter >= 1) {
+    state.newGame()
+    state.setChapter(qaChapter)
+    game.startChapter()
+  }
 
   // Touch wiring: joystick zone on the left, camera zone on the right half
   // of the screen. Knob follows the drag while the move pointer is active.

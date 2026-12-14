@@ -46,7 +46,8 @@ export class SaveManager {
   }
 }
 
-function defaultStorage(): Storage | null {
+/** Safe localStorage access; null in embedded/headless browsers without it. */
+export function defaultStorage(): Storage | null {
   try {
     if (typeof localStorage === 'undefined') return null
     return localStorage

@@ -1,0 +1,350 @@
+/** DOM-based UI layer: menu, HUD, pause, death, orientation overlay. */
+
+export interface UICallbacks {
+  onContinue: () => void
+  onNewGame: () => void
+  onResume: () => void
+  onToggleSound: (enabled: boolean) => void
+  onToMenu: () => void
+  onRespawn: () => void
+  onAttack: () => void
+  onDash: () => void
+  onAbility: () => void
+  onPause: () => void
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+const STYLE = `
+.ui-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color: #fff;
+}
+.ui-overlay * { pointer-events: auto; }
+.panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: rgba(10, 14, 26, 0.85);
+  backdrop-filter: blur(4px);
+}
+.panel.hidden { display: none; }
+.hud.hidden { display: none; }
+.title {
+  font-size: 42px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #ffd77a;
+  text-shadow: 0 2px 12px rgba(255, 180, 60, 0.5);
+}
+.subtitle { font-size: 15px; color: #b8c4dd; }
+.btn {
+  min-width: 220px;
+  padding: 14px 32px;
+  font-size: 18px;
+  border: 2px solid #ffd77a;
+  border-radius: 12px;
+  background: rgba(30, 40, 70, 0.9);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.btn:hover:not(:disabled) { background: rgba(60, 75, 120, 0.95); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.btn.secondary { border-color: #8899bb; }
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hud .topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.hp-bar {
+  width: 200px;
+  height: 18px;
+  border: 2px solid #fff;
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(0,0,0,0.4);
+}
+.hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #e05555, #ff8866);
+  transition: width 0.2s;
+}
+.wave-label { font-size: 15px; text-shadow: 0 1px 4px #000; }
+.boss-bar {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, 60%);
+  display: none;
+}
+.boss-bar .label { text-align: center; font-size: 14px; color: #ffb0a0; margin-bottom: 3px; }
+.boss-bar .track {
+  height: 12px;
+  border: 2px solid #ffb0a0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(0,0,0,0.5);
+}
+.boss-bar .fill { height: 100%; background: #d84a4a; transition: width 0.2s; }
+.pause-btn {
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
+  border: 2px solid #fff;
+  border-radius: 10px;
+  background: rgba(0,0,0,0.35);
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+}
+.joystick {
+  position: absolute;
+  bottom: 24px;
+  left: 24px;
+  width: 120px;
+  height: 120px;
+  border: 2px solid rgba(255,255,255,0.5);
+  border-radius: 50%;
+  background: rgba(255,255,255,0.08);
+  pointer-events: auto;
+}
+.joystick .knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  background: rgba(255, 215, 122, 0.85);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+}
+.action-buttons {
+  position: absolute;
+  right: 20px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-end;
+}
+.action-btn {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.7);
+  background: rgba(30, 40, 70, 0.7);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+.action-btn.ability { border-color: #ffd77a; }
+.rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 16px;
+  background: #0a0e1a;
+  color: #ffd77a;
+  font-size: 22px;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+}
+.rotate-overlay.visible { display: flex; }
+.rotate-icon { font-size: 56px; animation: rotate-hint 2s ease-in-out infinite; }
+@keyframes rotate-hint {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(90deg); }
+}
+`
+
+export class UI {
+  readonly root: HTMLElement
+  private readonly menuPanel: HTMLElement
+  private readonly pausePanel: HTMLElement
+  private readonly deathPanel: HTMLElement
+  private readonly hud: HTMLElement
+  private readonly hpFill: HTMLElement
+  private readonly waveLabel: HTMLElement
+  private readonly bossBar: HTMLElement
+  private readonly bossFill: HTMLElement
+  private readonly rotateOverlay: HTMLElement
+  private readonly continueBtn: HTMLButtonElement
+  private readonly joystick: HTMLElement
+  private readonly knob: HTMLElement
+  private readonly soundBtn: HTMLButtonElement
+  private soundOn = true
+
+  constructor(private readonly cb: UICallbacks) {
+    const style = document.createElement('style')
+    style.textContent = STYLE
+    document.head.appendChild(style)
+
+    this.root = el('div', 'ui-overlay')
+
+    // --- HUD ---
+    this.hud = el('div', 'hud')
+    const topbar = el('div', 'topbar')
+    const hpBar = el('div', 'hp-bar')
+    this.hpFill = el('div', 'hp-fill')
+    hpBar.appendChild(this.hpFill)
+    this.waveLabel = el('div', 'wave-label', '')
+    const pauseBtn = el('button', 'pause-btn', 'II')
+    pauseBtn.addEventListener('click', () => this.cb.onPause())
+    topbar.append(hpBar, this.waveLabel, pauseBtn)
+
+    this.bossBar = el('div', 'boss-bar')
+    const bossLabel = el('div', 'label', 'Страж ворот')
+    const bossTrack = el('div', 'track')
+    this.bossFill = el('div', 'fill')
+    bossTrack.appendChild(this.bossFill)
+    this.bossBar.append(bossLabel, bossTrack)
+
+    // Left joystick.
+    this.joystick = el('div', 'joystick')
+    this.knob = el('div', 'knob')
+    this.joystick.appendChild(this.knob)
+
+    // Action buttons.
+    const actions = el('div', 'action-buttons')
+    const abilityBtn = el('button', 'action-btn ability', '✦')
+    abilityBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.cb.onAbility() })
+    const dashBtn = el('button', 'action-btn', '»')
+    dashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.cb.onDash() })
+    const attackBtn = el('button', 'action-btn', '⚔')
+    attackBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.cb.onAttack() })
+    actions.append(abilityBtn, dashBtn, attackBtn)
+
+    this.hud.append(topbar, this.bossBar, this.joystick, actions)
+
+    // --- Menu ---
+    this.menuPanel = el('div', 'panel')
+    const title = el('div', 'title', 'Осколки Неба')
+    const subtitle = el('div', 'subtitle', 'Небесный город Эларион ждёт возвращения своих Осколков')
+    this.continueBtn = el('button', 'btn', 'Продолжить') as HTMLButtonElement
+    const newGameBtn = el('button', 'btn secondary', 'Новая игра')
+    this.continueBtn.addEventListener('click', () => this.cb.onContinue())
+    newGameBtn.addEventListener('click', () => this.cb.onNewGame())
+    this.menuPanel.append(title, subtitle, this.continueBtn, newGameBtn)
+
+    // --- Pause ---
+    this.pausePanel = el('div', 'panel hidden')
+    const pauseTitle = el('div', 'title', 'Пауза')
+    const resumeBtn = el('button', 'btn', 'Продолжить игру')
+    this.soundBtn = el('button', 'btn secondary', 'Звук: вкл') as HTMLButtonElement
+    const menuBtn = el('button', 'btn secondary', 'В главное меню')
+    resumeBtn.addEventListener('click', () => this.cb.onResume())
+    this.soundBtn.addEventListener('click', () => {
+      this.soundOn = !this.soundOn
+      this.soundBtn.textContent = this.soundOn ? 'Звук: вкл' : 'Звук: выкл'
+      this.cb.onToggleSound(this.soundOn)
+    })
+    menuBtn.addEventListener('click', () => this.cb.onToMenu())
+    this.pausePanel.append(pauseTitle, resumeBtn, this.soundBtn, menuBtn)
+
+    // --- Death ---
+    this.deathPanel = el('div', 'panel hidden')
+    const deathTitle = el('div', 'title', 'Лира пала')
+    const respawnBtn = el('button', 'btn', 'К чекпоинту')
+    respawnBtn.addEventListener('click', () => this.cb.onRespawn())
+    this.deathPanel.append(deathTitle, respawnBtn)
+
+    // --- Rotate overlay ---
+    this.rotateOverlay = el('div', 'rotate-overlay')
+    const icon = el('div', 'rotate-icon', '⟳')
+    const hint = el('div', undefined, 'Поверните телефон горизонтально')
+    this.rotateOverlay.append(icon, hint)
+
+    this.root.append(this.hud, this.menuPanel, this.pausePanel, this.deathPanel, this.rotateOverlay)
+    document.body.appendChild(this.root)
+  }
+
+  setHasSave(has: boolean): void {
+    this.continueBtn.disabled = !has
+  }
+
+  showMenu(): void {
+    this.menuPanel.classList.remove('hidden')
+    this.hud.classList.add('hidden')
+    this.pausePanel.classList.add('hidden')
+    this.deathPanel.classList.add('hidden')
+  }
+
+  showPlaying(): void {
+    this.menuPanel.classList.add('hidden')
+    this.pausePanel.classList.add('hidden')
+    this.deathPanel.classList.add('hidden')
+    this.hud.classList.remove('hidden')
+  }
+
+  showPaused(): void {
+    this.pausePanel.classList.remove('hidden')
+  }
+
+  showDead(): void {
+    this.deathPanel.classList.remove('hidden')
+  }
+
+  setHealth(current: number, max: number): void {
+    const pct = max > 0 ? (current / max) * 100 : 0
+    this.hpFill.style.width = `${pct}%`
+  }
+
+  setWave(wave: number, total: number): void {
+    this.waveLabel.textContent = `Волна ${wave}/${total}`
+  }
+
+  setBossHp(hp: number, max: number): void {
+    this.bossBar.style.display = 'block'
+    this.bossFill.style.width = `${max > 0 ? (hp / max) * 100 : 0}%`
+  }
+
+  hideBossBar(): void {
+    this.bossBar.style.display = 'none'
+  }
+
+  setOrientation(portrait: boolean): void {
+    this.rotateOverlay.classList.toggle('visible', portrait)
+  }
+
+  get joystickElement(): HTMLElement {
+    return this.joystick
+  }
+
+  get knobElement(): HTMLElement {
+    return this.knob
+  }
+}

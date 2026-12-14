@@ -1,0 +1,261 @@
+import * as THREE from 'three'
+import { AudioManager } from './core/audio'
+import { TouchController } from './core/input'
+import { SaveManager } from './core/save'
+import { GameState } from './core/gameState'
+import { Chapter1 } from './world/chapter1'
+import { UI } from './ui/ui'
+
+/**
+ * Game: owns the render loop, wires core state, world, input and UI together.
+ * Pause is a true stop-frame: the sim tick is skipped entirely while paused.
+ */
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly camera: THREE.PerspectiveCamera
+  private readonly clock = new THREE.Clock()
+  private chapter: Chapter1 | null = null
+  private chapterBuilt = false
+  private yaw = 0
+  private pitch = 0.35
+  /** Public so boot can wire DOM pointer events to it. */
+  readonly touch: TouchController
+  private readonly moveDir = { x: 0, y: 0 }
+  private readonly audio = new AudioManager()
+  private rafId = 0
+  private disposed = false
+
+  constructor(
+    private readonly state: GameState,
+    private readonly ui: UI,
+    container: HTMLElement,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setSize(window.innerWidth, window.innerHeight)
+    container.appendChild(this.renderer.domElement)
+
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200)
+
+    this.touch = new TouchController({
+      onMove: (dir) => { this.moveDir.x = dir.x; this.moveDir.y = dir.y },
+      onCamera: (yawDelta, pitchDelta) => {
+        this.yaw += yawDelta
+        this.pitch = Math.max(0.05, Math.min(1.2, this.pitch + pitchDelta))
+      },
+      onAttack: () => this.doAttack(),
+      onDash: () => this.doDash(),
+      onAbility: () => this.doAbility(),
+    })
+
+    window.addEventListener('resize', this.onResize)
+    window.addEventListener('orientationchange', this.onResize)
+    this.loop()
+  }
+
+  private onResize = (): void => {
+    const w = window.innerWidth
+    const h = window.innerHeight
+    this.renderer.setSize(w, h)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    this.ui.setOrientation(h > w)
+  }
+
+  private buildChapter(): void {
+    if (this.chapterBuilt) return
+    this.chapter = new Chapter1(
+      {
+        onPlayerHit: (damage) => {
+          this.state.applyDamage(damage)
+          this.audio.play('hurt')
+          this.ui.setHealth(this.state.run.health, this.state.run.maxHealth)
+        },
+        onWaveChanged: (wave, total) => this.ui.setWave(wave, total),
+        onBossHp: (hp, max) => this.ui.setBossHp(hp, max),
+        onBossDefeated: () => {
+          this.ui.hideBossBar()
+          this.state.collectShard()
+          this.state.persist()
+          this.audio.play('shard')
+          this.state.winChapter()
+        },
+        onShardCollected: () => {},
+      },
+      this.camera,
+    )
+    this.chapterBuilt = true
+  }
+
+  private doAttack(): void {
+    if (this.state.phase !== 'playing' || !this.chapter) return
+    this.audio.play('attack')
+    this.chapter.attack()
+  }
+
+  private doDash(): void {
+    if (this.state.phase !== 'playing' || !this.chapter) return
+    if (!this.chapter.player.canDash()) return
+    this.chapter.player.startDash()
+    this.audio.play('dash')
+    // Dash: a quick lunge in the facing direction.
+    const lunge = 3
+    const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
+    this.chapter.player.root.position.addScaledVector(forward, lunge)
+  }
+
+  private doAbility(): void {
+    if (this.state.phase !== 'playing' || !this.chapter) return
+    this.audio.play('boss')
+    this.chapter.ability()
+  }
+
+  private loop = (): void => {
+    if (this.disposed) return
+    this.rafId = requestAnimationFrame(this.loop)
+    const dt = Math.min(this.clock.getDelta(), 0.1)
+
+    if (this.state.phase === 'playing' && this.chapter) {
+      this.chapter.tick(dt, this.moveDir, this.yaw)
+      this.updateCamera()
+    }
+
+    if (this.chapter) {
+      this.renderer.render(this.chapter.scene, this.camera)
+    }
+  }
+
+  private updateCamera(): void {
+    if (!this.chapter) return
+    const target = this.chapter.player.root.position
+    const dist = 9
+    const camPos = new THREE.Vector3(
+      target.x + Math.sin(this.yaw) * Math.cos(this.pitch) * dist,
+      target.y + Math.sin(this.pitch) * dist + 2,
+      target.z + Math.cos(this.yaw) * Math.cos(this.pitch) * dist,
+    )
+    this.camera.position.lerp(camPos, 0.15)
+    this.camera.lookAt(target.x, target.y + 1.5, target.z)
+  }
+
+  startChapter(): void {
+    this.buildChapter()
+    this.chapter?.startWaves()
+    this.ui.setHealth(this.state.run.health, this.state.run.maxHealth)
+  }
+
+  dispose(): void {
+    this.disposed = true
+    cancelAnimationFrame(this.rafId)
+    this.audio.stopMusic()
+    window.removeEventListener('resize', this.onResize)
+    window.removeEventListener('orientationchange', this.onResize)
+    this.renderer.dispose()
+  }
+}
+
+/** Boot: wire state, UI, audio and the game together. */
+export function boot(container: HTMLElement): Game {
+  const saveManager = new SaveManager()
+  const state = new GameState(saveManager)
+  const audio = new AudioManager()
+
+  const ui = new UI({
+    onContinue: () => {
+      audio.unlock()
+      audio.startMusic()
+      if (state.continueGame()) game.startChapter()
+    },
+    onNewGame: () => {
+      audio.unlock()
+      audio.startMusic()
+      state.newGame()
+      game.startChapter()
+    },
+    onResume: () => state.resume(),
+    onToggleSound: (enabled) => audio.setEnabled(enabled),
+    onToMenu: () => state.toMenu(),
+    onRespawn: () => state.respawnAtCheckpoint(),
+    onAttack: () => {},
+    onDash: () => {},
+    onAbility: () => {},
+    onPause: () => {
+      state.pause()
+      ui.showPaused()
+    },
+  })
+
+  const game = new Game(state, ui, container)
+
+  // UI follows the state machine: one listener drives all panel visibility.
+  state.onPhaseChange((phase) => {
+    switch (phase) {
+      case 'menu':
+        ui.showMenu()
+        ui.setHasSave(state.hasSave())
+        break
+      case 'playing':
+        ui.showPlaying()
+        ui.setHealth(state.run.health, state.run.maxHealth)
+        break
+      case 'paused':
+        ui.showPaused()
+        break
+      case 'dead':
+        ui.showDead()
+        break
+      case 'victory':
+        ui.showMenu()
+        ui.setHasSave(state.hasSave())
+        break
+    }
+  })
+
+  ui.setHasSave(state.hasSave())
+  ui.showMenu()
+  ui.setOrientation(window.innerHeight > window.innerWidth)
+
+  // Touch wiring: joystick zone on the left, camera zone on the right half
+  // of the screen. Knob follows the drag while the move pointer is active.
+  const knob = ui.knobElement
+  const joystickEl = ui.joystickElement
+  let movePointerId: number | null = null
+
+  const setKnob = (dx: number, dy: number): void => {
+    const len = Math.hypot(dx, dy)
+    const max = 34
+    const scale = len > max ? max / len : 1
+    knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`
+  }
+
+  const zoneFor = (x: number): 'move' | 'camera' =>
+    x < window.innerWidth / 2 ? 'move' : 'camera'
+
+  window.addEventListener('pointerdown', (e) => {
+    audio.unlock()
+    if (state.phase !== 'playing') return
+    const target = e.target as HTMLElement
+    if (target.closest('button') || target.closest('.panel')) return
+    const zone = target.closest('.joystick') ? 'move' : zoneFor(e.clientX)
+    if (zone === 'move') movePointerId = e.pointerId
+    game.touch.pointerDown(e.pointerId, e.clientX, e.clientY, zone)
+  })
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerId === movePointerId) {
+      const rect = joystickEl.getBoundingClientRect()
+      setKnob(e.clientX - (rect.left + rect.width / 2), e.clientY - (rect.top + rect.height / 2))
+    }
+    game.touch.pointerMove(e.pointerId, e.clientX, e.clientY)
+  })
+  const release = (e: PointerEvent): void => {
+    if (e.pointerId === movePointerId) {
+      movePointerId = null
+      setKnob(0, 0)
+    }
+    game.touch.pointerUp(e.pointerId)
+  }
+  window.addEventListener('pointerup', release)
+  window.addEventListener('pointercancel', release)
+
+  return game
+}

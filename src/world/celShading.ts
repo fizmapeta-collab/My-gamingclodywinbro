@@ -31,13 +31,20 @@ export function createToonMaterial(ramp: THREE.DataTexture, color: number, emiss
 
 /** Creates an inverted-hull outline mesh around a source mesh. */
 export function createOutline(source: THREE.Mesh, thickness = 0.03): THREE.Mesh {
-  const outline = new THREE.Mesh(
-    source.geometry,
-    new THREE.MeshBasicMaterial({ color: 0x1a1030, side: THREE.BackSide }),
-  )
+  const outline = new THREE.Mesh(source.geometry, createOutlineMaterial(thickness))
   outline.scale.multiplyScalar(1 + thickness)
   outline.name = 'outline'
   return outline
+}
+
+/** Shared outline material for inverted-hull contours (uniform scale variant). */
+export function createOutlineMaterial(thickness = 0.03): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({
+    color: 0x1a1030,
+    side: THREE.BackSide,
+  })
+  material.userData.thickness = thickness
+  return material
 }
 
 /** Attaches an outline child to a mesh (inverted hull technique). */

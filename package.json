@@ -14,6 +14,7 @@
     "three": "^0.171.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/three": "^0.171.0",
     "eslint": "^9.17.0",
     "typescript": "^5.7.2",

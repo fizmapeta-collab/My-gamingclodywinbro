@@ -1,0 +1,11 @@
+{
+  "appId": "ai.shardsofthesky.game",
+  "appName": "Shards of the Sky",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

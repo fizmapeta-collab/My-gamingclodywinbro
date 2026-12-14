@@ -1,6 +1,6 @@
 /** Game-wide shared types. */
 
-export type GamePhase = 'menu' | 'playing' | 'paused' | 'dead' | 'victory'
+export type GamePhase = 'menu' | 'playing' | 'paused' | 'dead' | 'victory' | 'credits'
 
 export interface SaveData {
   /** Schema version — bump when the shape changes and migrate on load. */

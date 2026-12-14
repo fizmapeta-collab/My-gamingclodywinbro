@@ -28,14 +28,19 @@ export function resolveLanding(
   groundY: number,
 ): number {
   if (newY > prevY) return newY
+  // Land on the highest crossed surface: platform order is arbitrary, and a
+  // low platform must not shadow the one the player is actually falling onto.
+  let best: number | null = null
   for (const p of platforms) {
     const top = p.center.y + p.height / 2
     const withinX = Math.abs(playerX - p.center.x) <= p.size.x / 2 + 0.3
     const withinZ = Math.abs(playerZ - p.center.z) <= p.size.y / 2 + 0.3
     const crossed = prevY >= top && newY <= top
-    if (withinX && withinZ && crossed) return top
+    if (withinX && withinZ && crossed && (best === null || top > best)) {
+      best = top
+    }
   }
-  return groundY
+  return best ?? groundY
 }
 
 /** A constant push in one direction while the player is inside its volume. */

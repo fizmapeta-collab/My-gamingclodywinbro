@@ -248,6 +248,129 @@ export class TimeKeeper extends Enemy {
   }
 }
 
+/** Chapter 4 enemy: a drowned townsfolk rising from the flooded quarter. */
+export class Drowned extends Enemy {
+  constructor(kit: CelShadingKit) {
+    super(kit, 50, { tint: 0x4a7a8a, height: 1.6 })
+    // Seaweed strands clinging to the shoulders.
+    for (const side of [-1, 1]) {
+      const weed = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 1.1), kit.material(0x2a5a3a))
+      weed.position.set(side * 0.35, 1.0, 0.1)
+      weed.material.side = THREE.DoubleSide
+      weed.rotation.z = side * 0.2
+      this.root.add(weed)
+    }
+  }
+}
+
+/** The chapter 4 mini-boss: the Voice of the Abyss — a column of dark water. */
+export class AbyssVoice extends Enemy {
+  readonly maw: THREE.Mesh
+
+  constructor(kit: CelShadingKit) {
+    super(kit, 180, { tint: 0x1a3a4a, height: 3.6 })
+    this.maw = new THREE.Mesh(
+      new THREE.SphereGeometry(0.5, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x66ddff }),
+    )
+    this.maw.position.y = 2.9
+    this.root.add(this.maw)
+    const halo = new THREE.PointLight(0x66ddff, 1.8, 14)
+    halo.position.y = 2.9
+    this.root.add(halo)
+  }
+}
+
+/** The Void manifests in three guises during the final ascent. */
+export type VoidGuise = 'wraith' | 'stalker' | 'sentinel'
+
+const VOID_GUISE_LOOK: Readonly<Record<VoidGuise, { hp: number; height: number; tint: number }>> = {
+  wraith: { hp: 45, height: 1.7, tint: 0x4a3a6a },
+  stalker: { hp: 55, height: 1.9, tint: 0x363055 },
+  sentinel: { hp: 70, height: 2.2, tint: 0x241f3d },
+}
+
+const VOID_GUISE_NAME: Readonly<Record<VoidGuise, string>> = {
+  wraith: 'Пустота-призрак',
+  stalker: 'Пустота-преследователь',
+  sentinel: 'Пустота-страж',
+}
+
+export { VOID_GUISE_NAME }
+
+/** A Void manifestation: one of the three guises met on the final climb. */
+export class VoidSpawn extends Enemy {
+  readonly guise: VoidGuise
+
+  constructor(kit: CelShadingKit, guise: VoidGuise) {
+    const look = VOID_GUISE_LOOK[guise]
+    super(kit, look.hp, { tint: look.tint, height: look.height })
+    this.guise = guise
+    // Embers of forgetting drifting around every manifestation.
+    const ember = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.12),
+      new THREE.MeshBasicMaterial({ color: 0xb088ff }),
+    )
+    ember.position.y = look.height + 0.2
+    this.root.add(ember)
+  }
+}
+
+/**
+ * The chapter 5 boss: the Void itself, fought in two phases.
+ * Phase 1 — a slow closing shadow. Phase 2 (below half health) — the
+ * manifestation flares up: faster, more aggressive, ringed by shards.
+ */
+export class VoidHeart extends Enemy {
+  private bossPhase: 1 | 2 = 1
+  private readonly shardRing: THREE.Group
+  private readonly aura: THREE.PointLight
+
+  constructor(kit: CelShadingKit) {
+    super(kit, 280, { tint: 0x2a2450, height: 3.8 })
+    this.shardRing = new THREE.Group()
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), kit.material(0xb088ff, 0x402080))
+      shard.position.set(Math.cos(angle) * 1.4, 2.4, Math.sin(angle) * 1.4)
+      this.shardRing.add(shard)
+    }
+    this.shardRing.visible = false
+    this.root.add(this.shardRing)
+    this.aura = new THREE.PointLight(0x9966ff, 1.2, 16)
+    this.aura.position.y = 2.6
+    this.root.add(this.aura)
+  }
+
+  get phase(): 1 | 2 {
+    return this.bossPhase
+  }
+
+  /** Phase 2 multipliers read by the chapter's AI. */
+  get speedScale(): number {
+    return this.bossPhase === 2 ? 1.6 : 1
+  }
+
+  get attackInterval(): number {
+    return this.bossPhase === 2 ? 0.7 : 1.1
+  }
+
+  takeDamage(amount: number): boolean {
+    const dead = super.takeDamage(amount)
+    if (this.bossPhase === 1 && !dead && this.hp <= this.maxHp / 2) {
+      this.bossPhase = 2
+      this.shardRing.visible = true
+      this.aura.intensity = 3
+    }
+    return dead
+  }
+
+  tick(dt: number, playerPos: THREE.Vector3, onHitPlayer: (dmg: number) => void): void {
+    super.tick(dt, playerPos, onHitPlayer)
+    if (this.bossPhase === 2) this.shardRing.rotation.y += dt * 2
+  }
+}
+
 /** Ambient floating dust particles around the islands. */
 export class DustParticles {
   readonly points: THREE.Points

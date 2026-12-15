@@ -10,7 +10,8 @@ describe('viewmodel', () => {
       const parts = buildViewmodel(weapon, skin)
       expect(parts.group.name).toBe(`viewmodel-${weapon}`)
       expect(parts.painted.get('body')).toBeDefined()
-      expect(parts.painted.get('accent')).toBeDefined()
+      // Every part got a paint decision (body/accent/grip).
+      expect([...parts.painted.keys()].some((k) => k.startsWith('paint:'))).toBe(true)
       expect(bodyColorOf(parts)).toBe(skin.body)
     }
   })

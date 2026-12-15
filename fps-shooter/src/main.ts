@@ -604,16 +604,18 @@ function boot(): void {
     if (savedWeapon) weapon = { ...createWeaponState(savedWeapon), ammo: saved.ammo }
   }
 
-  // QA hook: ?map=town&x=..&z=..&yaw=.. boots straight into a match at a
-  // fixed pose — deterministic map screenshots from any vantage point.
+  // QA hook: ?map=town&x=..&z=..&y=..&yaw=.. boots straight into a match
+  // at a fixed pose — deterministic map screenshots from any vantage point.
   const qa = new URLSearchParams(window.location.search)
   const qaMap = qa.get('map')
   if (qaMap && qaMap in MAPS) {
     startMatch(qaMap as MapId)
     const qx = Number(qa.get('x'))
     const qz = Number(qa.get('z'))
+    const qy = Number(qa.get('y'))
     const qyaw = Number(qa.get('yaw'))
     if (Number.isFinite(qx) && Number.isFinite(qz)) player = { ...player, x: qx, z: qz }
+    if (Number.isFinite(qy) && qy > 0) player = { ...player, y: qy }
     if (Number.isFinite(qyaw)) player = { ...player, look: { ...player.look, yaw: qyaw } }
   }
 }

@@ -6,6 +6,7 @@ on:
   pull_request:
 
 jobs:
+  # First game — unchanged commands.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -18,3 +19,17 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # Second game (god-sim/) — its own configs, same deps from the root install.
+  god-sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix god-sim run lint
+      - run: npm --prefix god-sim run test
+      - run: npm --prefix god-sim run build

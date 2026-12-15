@@ -56,7 +56,7 @@ body {
 .panel {
   background:
     linear-gradient(rgba(20, 14, 8, 0.55), rgba(20, 14, 8, 0.55)),
-    url('../assets/generated/ui-frame.png') center / cover no-repeat;
+    url('./assets/generated/ui-frame.png') center / cover no-repeat;
   border: 2px solid #c9a44a;
   border-radius: 18px;
   padding: 28px 36px;
@@ -132,23 +132,23 @@ body {
 }
 
 .power-lightning::before {
-  background-image: url('../assets/generated/power-icon-1.png');
+  background-image: url('./assets/generated/power-icon-1.png');
 }
 
 .power-rain::before {
-  background-image: url('../assets/generated/power-icon-2.png');
+  background-image: url('./assets/generated/power-icon-2.png');
 }
 
 .power-sun::before {
-  background-image: url('../assets/generated/power-icon-3.png');
+  background-image: url('./assets/generated/power-icon-3.png');
 }
 
 .power-blessing::before {
-  background-image: url('../assets/generated/power-icon-4.png');
+  background-image: url('./assets/generated/power-icon-4.png');
 }
 
 .power-inspire::before {
-  background-image: url('../assets/generated/power-icon-5.png');
+  background-image: url('./assets/generated/power-icon-5.png');
 }
 
 .start-icon {

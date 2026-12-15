@@ -6,9 +6,11 @@
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const ASSETS = resolve(process.cwd(), 'src/assets')
+// От файла теста, не от cwd: CI запускает npm test из корня репозитория.
+const ASSETS = fileURLToPath(new URL('../src/assets', import.meta.url))
 
 /** GLB container: magic 'glTF' + version 2. */
 function isGlb(path: string): boolean {

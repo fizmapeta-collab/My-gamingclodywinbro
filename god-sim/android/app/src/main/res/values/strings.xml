@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Колыбель</string>
+    <string name="title_activity_main">Колыбель</string>
+    <string name="package_name">ai.cradle.game</string>
+    <string name="custom_url_scheme">ai.cradle.game</string>
+</resources>

@@ -1,0 +1,26 @@
+{
+  "name": "god-sim-cradle",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "«Колыбель» — симулятор бога (вторая игра репозитория). Зависимости резолвятся из корневого node_modules — отдельная установка не нужна.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.171.0",
+    "eslint": "^9.17.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}

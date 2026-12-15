@@ -1,0 +1,377 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #0a0e2a;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color: #fff;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#scene {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+#ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#ui > * {
+  pointer-events: auto;
+}
+
+.hud {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 56px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hud-item {
+  background: rgba(10, 14, 42, 0.7);
+  border-radius: 10px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  transition: background 0.3s ease;
+}
+
+/* ── Божественная книга: пергаментные панели с рамками (part 4 §4г) ──────── */
+
+.panel {
+  background:
+    linear-gradient(rgba(20, 14, 8, 0.55), rgba(20, 14, 8, 0.55)),
+    url('./assets/generated/ui-frame.png') center / cover no-repeat;
+  border: 2px solid #c9a44a;
+  border-radius: 18px;
+  padding: 28px 36px;
+  color: #f3e9d2;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.55), inset 0 0 24px rgba(0, 0, 0, 0.35);
+  animation: panel-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.panel h1,
+.panel h2 {
+  font-family: Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.06em;
+  color: #ffe8b0;
+  margin: 0 0 8px;
+}
+
+.menu-btn {
+  font: inherit;
+  font-weight: 700;
+  color: #3a2a12;
+  background: linear-gradient(#f7e6b8, #e2c47f);
+  border: 1px solid #a37b2e;
+  border-radius: 12px;
+  padding: 12px 20px;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.menu-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.menu-btn:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+.menu-btn:disabled {
+  filter: grayscale(0.6) brightness(0.8);
+  cursor: default;
+}
+
+/* Иконки сил: сгенерированные круглые иконки поверх текстовых меток. */
+.power-btn {
+  position: relative;
+  padding-left: 40px;
+}
+
+.power-btn::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: center / cover no-repeat;
+  box-shadow: 0 0 6px rgba(255, 220, 140, 0.55);
+}
+
+.power-lightning::before {
+  background-image: url('./assets/generated/power-icon-1.png');
+}
+
+.power-rain::before {
+  background-image: url('./assets/generated/power-icon-2.png');
+}
+
+.power-sun::before {
+  background-image: url('./assets/generated/power-icon-3.png');
+}
+
+.power-blessing::before {
+  background-image: url('./assets/generated/power-icon-4.png');
+}
+
+.power-inspire::before {
+  background-image: url('./assets/generated/power-icon-5.png');
+}
+
+.start-icon {
+  width: 128px;
+  height: 128px;
+  border-radius: 24px;
+  border: 2px solid #c9a44a;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  display: block;
+  margin: 0 auto 10px;
+}
+
+.toast {
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.toast.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+}
+
+/* Мягкая виньетка поверх сцены — часть цветокоррекции (part 4 §4а). */
+#vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(8, 6, 20, 0.42) 100%);
+}
+
+.hud-pause {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 18px;
+  border: none;
+  border-radius: 10px;
+  padding: 6px 12px;
+  background: rgba(10, 14, 42, 0.7);
+  color: #fff;
+}
+
+.toolbar {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 96vw;
+}
+
+.tool-btn {
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 12px;
+  background: rgba(10, 14, 42, 0.72);
+  color: #fff;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tool-btn.active {
+  border-color: #ffd76a;
+  background: rgba(90, 70, 20, 0.85);
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 24, 0.6);
+}
+
+.overlay.hidden,
+.hidden {
+  display: none;
+}
+
+.panel {
+  background: rgba(16, 20, 48, 0.95);
+  border-radius: 16px;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 260px;
+  text-align: center;
+}
+
+.panel h1 {
+  margin: 0 0 4px;
+}
+
+.panel h2 {
+  margin: 0 0 8px;
+}
+
+.subtitle {
+  margin: 0 0 10px;
+  opacity: 0.8;
+  font-size: 14px;
+}
+
+.menu-btn {
+  border: none;
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-size: 15px;
+  font-weight: 600;
+  background: #3d5a9e;
+  color: #fff;
+}
+
+.menu-btn:disabled {
+  opacity: 0.4;
+}
+
+.toast {
+  position: absolute;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(10, 14, 42, 0.85);
+  border-radius: 10px;
+  padding: 6px 14px;
+  font-size: 14px;
+}
+
+/* Карточка жителя (правка владельца 15.12): тап по жителю открывает
+ * имя, возраст, роль, уровень, настроение; мастер поселения — золото. */
+.villager-card {
+  position: absolute;
+  top: 48px;
+  right: 8px;
+  width: 220px;
+  background: rgba(16, 20, 48, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  padding: 14px 16px 12px;
+  font-size: 14px;
+  z-index: 12;
+}
+
+.villager-card--master {
+  border-color: #c9a44a;
+  box-shadow: 0 0 14px rgba(201, 164, 74, 0.55);
+}
+
+.villager-card__name {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffe8b0;
+  margin-bottom: 6px;
+}
+
+.villager-card__row {
+  opacity: 0.9;
+  line-height: 1.6;
+}
+
+.villager-card__close {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  border: none;
+  background: none;
+  color: #fff;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+/* FPS stress page report (stress.html). */
+#fps-report {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 6px 14px;
+  border-radius: 12px;
+  background: rgba(10, 14, 30, 0.75);
+  color: #ffe8a0;
+  font: 600 14px/1.4 system-ui, sans-serif;
+}
+
+/* Второй ряд — силы бога; третий — эпоха-гейтованные постройки. */
+.toolbar.powers {
+  bottom: 58px;
+}
+
+.toolbar.build {
+  bottom: 106px;
+}
+
+.place-btn:disabled {
+  opacity: 0.35;
+}
+
+/* Интро: вуаль тьмы и субтитр «голоса с неба». */
+.intro-darkness {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.intro-subtitle {
+  position: absolute;
+  bottom: 20vh;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  color: #f4ecd0;
+  font: italic 500 20px/1.4 Georgia, serif;
+  text-shadow: 0 0 12px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+

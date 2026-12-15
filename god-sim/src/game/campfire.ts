@@ -6,6 +6,7 @@
  * упрощённую версию (только пламя).
  */
 import * as THREE from 'three'
+import { makeGlowTexture } from './atmosphere'
 import type { LoadedModel } from './assetRegistry'
 
 /** Fire shader: layered fbm-ish noise scrolling up, white-hot core. */
@@ -112,6 +113,7 @@ export function createCampfire(base: LoadedModel, logs: LoadedModel | null): Cam
     new THREE.PointsMaterial({
       color: 0xffb050,
       size: 0.08,
+      map: makeGlowTexture(),
       transparent: true,
       opacity: 0.9,
       depthWrite: false,

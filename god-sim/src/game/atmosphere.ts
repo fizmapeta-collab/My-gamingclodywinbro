@@ -140,6 +140,26 @@ function makeCloudTexture(): THREE.Texture {
 
 export type ParticleKind = 'pollen' | 'fireflies' | 'rain' | 'sparks' | 'blessing' | 'smoke'
 
+/** Soft round glow for Points particles — without a map, Points render as squares. */
+export function makeGlowTexture(): THREE.Texture {
+  const size = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+    grad.addColorStop(0, 'rgba(255,255,255,1)')
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.8)')
+    grad.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, size, size)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 interface PoolSpec {
   capacity: number
   color: number
@@ -195,6 +215,7 @@ export class ParticlePool {
         new THREE.PointsMaterial({
           color: spec.color,
           size: spec.size,
+          map: makeGlowTexture(),
           transparent: true,
           opacity: 0.9,
           depthWrite: false,

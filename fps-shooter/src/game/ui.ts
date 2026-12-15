@@ -18,6 +18,14 @@ export interface UiLayer {
   hud: HTMLElement
   menu: HTMLElement
   buttons: HudButtons
+  /** Current HP readout, top left under the ammo counter. */
+  readonly healthLabel: HTMLElement
+  /** Active difficulty readout, top right. */
+  readonly difficultyLabel: HTMLElement
+  /** Fullscreen red overlay; toggling .show flashes incoming damage. */
+  readonly damageFlash: HTMLElement
+  /** Death overlay with the respawn countdown. */
+  readonly deathPanel: HTMLElement
   /** Shows the HUD, hides the menu. */
   showBattle(): void
   /** Shows the menu, hides the HUD. */
@@ -49,6 +57,14 @@ const STYLE = `
 #btn-crouch { right: 184px; bottom: 24px; }
 #btn-next-weapon { right: 190px; bottom: 120px; }
 .ammo-label { position: absolute; left: 24px; top: 24px; font-size: 20px; color: #ffd77a; }
+.health-label { position: absolute; left: 24px; top: 56px; font-size: 18px; color: #9fe08a; }
+.difficulty-label { position: absolute; right: 24px; top: 24px; font-size: 16px; color: #b8c4dd; }
+.damage-flash { position: absolute; inset: 0; background: rgba(190, 30, 30, 0.35); opacity: 0; transition: opacity 0.35s ease-out; }
+.damage-flash.show { opacity: 1; transition: opacity 0.05s ease-in; }
+.death-panel { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(60, 8, 8, 0.55); }
+.death-panel.hidden { display: none; }
+.death-title { font-size: 34px; font-weight: 700; color: #ff9a8a; letter-spacing: 2px; }
+.death-subtitle { font-size: 18px; color: #f0d5d0; }
 `
 
 export function createUi(parent: HTMLElement): UiLayer {
@@ -70,6 +86,18 @@ export function createUi(parent: HTMLElement): UiLayer {
   const ammo = el('div', 'ammo-label', '30 / 30')
   ammo.id = 'ammo-label'
   hud.appendChild(ammo)
+  const health = el('div', 'health-label', '100 HP')
+  health.id = 'health-label'
+  hud.appendChild(health)
+  const difficulty = el('div', 'difficulty-label', '')
+  difficulty.id = 'difficulty-label'
+  hud.appendChild(difficulty)
+  const damageFlash = el('div', 'damage-flash')
+  hud.appendChild(damageFlash)
+  const deathPanel = el('div', 'death-panel hidden')
+  deathPanel.appendChild(el('div', 'death-title', 'ВЫ ПОГИБЛИ'))
+  deathPanel.appendChild(el('div', 'death-subtitle', ''))
+  hud.appendChild(deathPanel)
   const buttons: Record<string, HTMLButtonElement> = {}
   const labels: Record<string, string> = {
     fire: 'Огонь',
@@ -99,13 +127,19 @@ export function createUi(parent: HTMLElement): UiLayer {
       crouch: buttons['crouch'] as HTMLButtonElement,
       nextWeapon: buttons['next-weapon'] as HTMLButtonElement,
     },
+    healthLabel: health,
+    difficultyLabel: difficulty,
+    damageFlash,
+    deathPanel,
     showBattle(): void {
       menu.classList.add('hidden')
       hud.classList.remove('hidden')
+      deathPanel.classList.add('hidden')
     },
     showMenu(): void {
       hud.classList.add('hidden')
       menu.classList.remove('hidden')
+      deathPanel.classList.add('hidden')
     },
   }
 }

@@ -248,8 +248,7 @@ export class Chapter2 {
       sp.mesh.position.x = sp.baseX + swayOffset(this.elapsed, sp.amplitude, sp.period)
     }
 
-    const moved = movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
-    if (moved) this.hooks.vfx?.runTrail(this.player.root.position)
+    movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
 
     const wind = windPushAt(
       this.player.root.position.x,

@@ -222,8 +222,7 @@ export class Chapter3 {
       spoke.rotation.y = -angle
     }
 
-    const moved = movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
-    if (moved) this.hooks.vfx?.runTrail(this.player.root.position)
+    movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
 
     // Vertical: gravity and landings resolved against ring floors and steps.
     const prevY = this.player.root.position.y

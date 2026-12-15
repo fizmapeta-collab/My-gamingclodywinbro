@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CameraFX, cappedDpr, DissolveEffect, GroundSlam, ParticlePool } from '../src/world/vfx'
+import { CameraFX, cappedDpr, CombatVfx, DESKTOP_PERF, DissolveEffect, GroundSlam, MOBILE_PERF, ParticlePool, selectPerfProfile } from '../src/world/vfx'
 import * as THREE from 'three'
 
 /** Deterministic RNG: a fixed LCG so shake tests never flake. */
@@ -132,5 +132,39 @@ describe('cappedDpr', () => {
     expect(cappedDpr(3.5)).toBe(2)
     expect(cappedDpr(1.5)).toBe(1.5)
     expect(cappedDpr(0.5)).toBe(1)
+  })
+})
+
+describe('trail emitters are removed (owner request, 2026-12-15)', () => {
+  it('exposes no run or swing trail emitters on the VFX engine', () => {
+    const camera = new THREE.PerspectiveCamera()
+    const sink = { spawnDamageNumber: () => {} }
+    const vfx = new CombatVfx(camera, sink)
+    expect((vfx as unknown as Record<string, unknown>)['swingTrail']).toBeUndefined()
+    expect((vfx as unknown as Record<string, unknown>)['runTrail']).toBeUndefined()
+    expect('swingTrail' in vfx).toBe(false)
+    expect('runTrail' in vfx).toBe(false)
+  })
+})
+
+describe('selectPerfProfile', () => {
+  it('gives touch-first and mobile-UA devices the mobile profile', () => {
+    expect(selectPerfProfile(true, 0, 'x')).toBe(MOBILE_PERF)
+    expect(selectPerfProfile(false, 5, 'x')).toBe(MOBILE_PERF)
+    expect(selectPerfProfile(false, 0, 'Mozilla/5.0 (Linux; Android 14)')).toBe(MOBILE_PERF)
+    expect(selectPerfProfile(false, 0, 'iPhone')).toBe(MOBILE_PERF)
+  })
+
+  it('gives desktop browsers the desktop profile', () => {
+    expect(selectPerfProfile(false, 0, 'Mozilla/5.0 (X11; Linux x86_64)')).toBe(DESKTOP_PERF)
+  })
+
+  it('keeps the mobile profile cheaper than desktop on every axis', () => {
+    expect(MOBILE_PERF.dprCap).toBeLessThan(DESKTOP_PERF.dprCap)
+    expect(MOBILE_PERF.bloomScale).toBeLessThan(DESKTOP_PERF.bloomScale)
+    expect(MOBILE_PERF.ssao).toBe(false)
+    expect(DESKTOP_PERF.ssao).toBe(true)
+    expect(MOBILE_PERF.softShadows).toBe(false)
+    expect(DESKTOP_PERF.softShadows).toBe(true)
   })
 })

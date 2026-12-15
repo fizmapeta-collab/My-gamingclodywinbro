@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 
 /**
- * Combat and magic VFX layer: pooled GPU particles, shockwave rings, swing
- * and run trails, boss telegraph zones, enemy death dissolve, camera shake
+ * Combat and magic VFX layer: pooled GPU particles, shockwave rings,
+ * boss telegraph zones, enemy death dissolve, camera shake
  * and hit-stop. Pure logic (pools, state machines) is separated from the
  * THREE rendering adapters so it is unit-testable headlessly and free of
  * per-frame allocations.
@@ -11,6 +11,45 @@ import * as THREE from 'three'
 /** Mobile perf: never render above this device pixel ratio. */
 export function cappedDpr(dpr: number, max = 2): number {
   return Math.max(1, Math.min(dpr, max))
+}
+
+/** Render-quality knobs that differ between desktop and mobile GPUs. */
+export interface PerfProfile {
+  /** Max device pixel ratio for the renderer. */
+  dprCap: number
+  /** SSAO is the costliest pass on tiled mobile GPUs — off there. */
+  ssao: boolean
+  /** Fractional resolution scale for the bloom pass (1 = full res). */
+  bloomScale: number
+  /** PCFSoft costs ~4 taps per texel; plain PCF is cheaper on mobile. */
+  softShadows: boolean
+}
+
+export const DESKTOP_PERF: PerfProfile = {
+  dprCap: 2,
+  ssao: true,
+  bloomScale: 1,
+  softShadows: true,
+}
+
+export const MOBILE_PERF: PerfProfile = {
+  dprCap: 1.5,
+  ssao: false,
+  bloomScale: 0.5,
+  softShadows: false,
+}
+
+/**
+ * Picks the perf profile from runtime signals. Touch-first devices
+ * (phones, incl. the Capacitor WebView) get the mobile profile.
+ */
+export function selectPerfProfile(
+  coarsePointer: boolean,
+  maxTouchPoints: number,
+  userAgent: string,
+): PerfProfile {
+  const uaMobile = /android|iphone|ipad|ipod|mobile/i.test(userAgent)
+  return coarsePointer || maxTouchPoints > 1 || uaMobile ? MOBILE_PERF : DESKTOP_PERF
 }
 
 /**
@@ -256,10 +295,6 @@ export interface ChapterVfx {
   damageNumber(at: THREE.Vector3, amount: number): void
   /** Expanding ground ring (heavy attacks, slams). */
   shockwave(at: THREE.Vector3, color?: number): void
-  /** Sword/staff swing arc in front of the player. */
-  swingTrail(playerRoot: THREE.Object3D): void
-  /** Fading light footprint while sprinting (engine-throttled). */
-  runTrail(at: THREE.Vector3): void
   /** Particle vortex around the player after a dash. */
   dashVortex(at: THREE.Vector3): void
   /** Glowing floor zone that warns for `warnSeconds`, then strikes. */
@@ -274,7 +309,6 @@ export interface ChapterVfx {
 
 // Reused vectors: the engine never allocates per frame.
 const _v = new THREE.Vector3()
-const _fwd = new THREE.Vector3()
 
 const PARTICLE_VERTEX = /* glsl */ `
   attribute float aSize;
@@ -337,14 +371,6 @@ class PooledPoints {
   }
 }
 
-interface PooledQuad {
-  mesh: THREE.Mesh
-  material: THREE.MeshBasicMaterial
-  age: number
-  life: number
-  active: boolean
-}
-
 interface PooledRing {
   mesh: THREE.Mesh
   material: THREE.MeshBasicMaterial
@@ -381,12 +407,9 @@ export class CombatVfx implements ChapterVfx {
   readonly cameraFx = new CameraFX()
   private readonly pool = new ParticlePool(320)
   private readonly points: PooledPoints
-  private readonly quads: PooledQuad[] = []
   private readonly rings: PooledRing[] = []
   private readonly telegraphs: PooledTelegraph[] = []
   private readonly dissolves: { effect: DissolveEffect; root: THREE.Object3D }[] = []
-  private runTrailCooldown = 0
-  private quadCursor = 0
   private ringCursor = 0
   private telegraphCursor = 0
 
@@ -396,21 +419,6 @@ export class CombatVfx implements ChapterVfx {
   ) {
     this.points = new PooledPoints(this.pool)
     this.group.add(this.points.points)
-
-    // Pooled billboard quads for swing/run trails.
-    const quadGeometry = new THREE.PlaneGeometry(1, 1)
-    for (let i = 0; i < 40; i++) {
-      const material = new THREE.MeshBasicMaterial({
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      })
-      const mesh = new THREE.Mesh(quadGeometry, material)
-      mesh.visible = false
-      this.group.add(mesh)
-      this.quads.push({ mesh, material, age: 0, life: 0, active: false })
-    }
 
     // Pooled shockwave rings.
     const ringGeometry = new THREE.RingGeometry(0.82, 1, 32)
@@ -505,33 +513,6 @@ export class CombatVfx implements ChapterVfx {
     ring.material.opacity = 0.9
   }
 
-  swingTrail(playerRoot: THREE.Object3D): void {
-    _fwd.set(0, 0, 1).applyQuaternion(playerRoot.quaternion)
-    const yaw = Math.atan2(_fwd.x, _fwd.z)
-    const p = playerRoot.position
-    for (let i = 0; i < 7; i++) {
-      const t = i / 6
-      const a = yaw + (t - 0.5) * 2.4
-      this.spawnQuad(
-        p.x + Math.sin(a) * 1.3,
-        p.y + 1.1,
-        p.z + Math.cos(a) * 1.3,
-        0xffe9a0,
-        0.95,
-        0.5,
-        0.14 + t * 0.12,
-        a,
-        0,
-      )
-    }
-  }
-
-  runTrail(at: THREE.Vector3): void {
-    if (this.runTrailCooldown > 0) return
-    this.runTrailCooldown = 0.09
-    this.spawnQuad(at.x, at.y + 0.06, at.z, 0x9fd8ff, 0.7, 0.7, 0.45, 0, -Math.PI / 2)
-  }
-
   dashVortex(at: THREE.Vector3): void {
     for (let n = 0; n < 26; n++) {
       const angle = Math.random() * Math.PI * 2
@@ -616,19 +597,7 @@ export class CombatVfx implements ChapterVfx {
 
   /** Advances every effect. `dt` is the (hit-stop scaled) simulation dt. */
   tick(dt: number): void {
-    this.runTrailCooldown = Math.max(0, this.runTrailCooldown - dt)
     this.points.tick(dt)
-
-    for (const q of this.quads) {
-      if (!q.active) continue
-      q.age += dt
-      if (q.age >= q.life) {
-        q.active = false
-        q.mesh.visible = false
-        continue
-      }
-      q.material.opacity = 0.85 * (1 - q.age / q.life)
-    }
 
     for (const r of this.rings) {
       if (!r.active) continue
@@ -676,10 +645,6 @@ export class CombatVfx implements ChapterVfx {
   /** Deactivates everything (chapter change). */
   reset(): void {
     this.pool.tick(999)
-    for (const q of this.quads) {
-      q.active = false
-      q.mesh.visible = false
-    }
     for (const r of this.rings) {
       r.active = false
       r.mesh.visible = false
@@ -689,31 +654,6 @@ export class CombatVfx implements ChapterVfx {
       t.group.visible = false
     }
     this.dissolves.length = 0
-  }
-
-  private spawnQuad(
-    x: number,
-    y: number,
-    z: number,
-    color: number,
-    scaleX: number,
-    scaleY: number,
-    life: number,
-    rotY: number,
-    rotX: number,
-  ): void {
-    const q = this.quads[this.quadCursor]
-    this.quadCursor = (this.quadCursor + 1) % this.quads.length
-    if (!q) return
-    q.active = true
-    q.age = 0
-    q.life = life
-    q.mesh.visible = true
-    q.mesh.position.set(x, y, z)
-    q.mesh.scale.set(scaleX, scaleY, 1)
-    q.mesh.rotation.set(rotX, rotY, 0)
-    q.material.color.setHex(color)
-    q.material.opacity = 0.85
   }
 }
 

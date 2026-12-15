@@ -15,7 +15,7 @@ import {
 import type { CutsceneScript } from './cutscene/cutscene'
 import { UI } from './ui/ui'
 import { createSceneComposer, type SceneComposer } from './world/postprocessing'
-import { CombatVfx, cappedDpr } from './world/vfx'
+import { CombatVfx, cappedDpr, selectPerfProfile, type PerfProfile } from './world/vfx'
 import { setSharedAssetLibrary, type AssetLibrary } from './world/assetLibrary'
 
 /**
@@ -38,6 +38,7 @@ export class Game {
   private readonly audio = new AudioManager()
   private readonly vfx: CombatVfx
   private readonly voice = new VoiceOver()
+  private readonly perf: PerfProfile
   private rafId = 0
   private disposed = false
 
@@ -46,14 +47,23 @@ export class Game {
     private readonly ui: UI,
     container: HTMLElement,
   ) {
+    // Perf profile: touch-first devices (phones, incl. the Capacitor
+    // WebView) get capped DPR, no SSAO, half-res bloom and plain PCF shadows.
+    this.perf = selectPerfProfile(
+      typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+      typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+      typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    )
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
-    this.renderer.setPixelRatio(cappedDpr(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(cappedDpr(window.devicePixelRatio, this.perf.dprCap))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.1
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.type = this.perf.softShadows
+      ? THREE.PCFSoftShadowMap
+      : THREE.PCFShadowMap
     container.appendChild(this.renderer.domElement)
 
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200)
@@ -102,7 +112,7 @@ export class Game {
     this.chapter.scene.add(this.vfx.group)
     this.vfx.reset()
     this.composer?.dispose()
-    this.composer = createSceneComposer(this.renderer, this.chapter.scene, this.camera)
+    this.composer = createSceneComposer(this.renderer, this.chapter.scene, this.camera, this.perf)
   }
 
   private makeHooks(): ChapterHooks {
@@ -179,11 +189,10 @@ export class Game {
     this.voice.cancel()
   }
 
-  /** Sword swing: swing trail, sound and chapter-level damage to the nearest enemy. */
+  /** Sword swing: sound and chapter-level damage to the nearest enemy. */
   doAttack(): void {
     if (this.state.phase !== 'playing' || !this.chapter) return
     this.audio.play('attack')
-    this.vfx.swingTrail(this.chapter.player.root)
     this.chapter.attack()
   }
 

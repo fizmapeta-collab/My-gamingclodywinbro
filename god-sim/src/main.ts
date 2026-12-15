@@ -140,11 +140,20 @@ function boot(): void {
       paused = false
     },
     onPower(id): void {
-      if (intro) return
+      // Досмотренное/пропущенное интро (done) не мешает — блокирует только активная катсцена.
+      if (intro && !intro.done) return
       const settlement = scene.settlement
       const cast = canCastPower(settlement.faith, id, SIM_CONFIG)
       if (!cast.ok) {
         ui.toast(`Мало веры: сила «${powerLabel(id)}» стоит ${powerCost(id, SIM_CONFIG)}`)
+        return
+      }
+      // Targeted powers arm the tool and apply at the tap point;
+      // global ones cast right from the button.
+      if (id === 'lightning' || id === 'blessing') {
+        tool = id
+        ui.setActiveTool(id)
+        ui.toast(id === 'lightning' ? 'Выберите точку удара молнии' : 'Выберите, кого благословить')
         return
       }
       if (!applyPower(id, null)) return

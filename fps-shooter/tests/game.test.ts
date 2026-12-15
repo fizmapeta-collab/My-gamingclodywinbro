@@ -3,7 +3,7 @@ import { ARENA_SIZE, COVER_BOXES, resolveCollision } from '../src/game/arena'
 import { createWeaponState, startReload, tickWeapon, tryFire, nextWeapon, WEAPONS, WEAPON_ORDER } from '../src/game/weapons'
 import { createPlayerState, tickPlayer, jump } from '../src/game/player'
 import { FpsSaveManager, parseSave, SAVE_KEY, SAVE_VERSION } from '../src/game/save'
-import { AUDIO_FILES, MODEL_FILES, loadAssets } from '../src/game/assetRegistry'
+import { AUDIO_FILES, MODEL_FILES } from '../src/game/assetRegistry'
 import { sfxForEvent, AudioManager } from '../src/engine/audio'
 
 describe('arena', () => {
@@ -141,16 +141,34 @@ describe('save', () => {
   })
 })
 
-describe('asset registry stub', () => {
-  it('starts with empty lists (no GLB/audio yet)', () => {
-    expect(MODEL_FILES).toEqual([])
+describe('asset registry', () => {
+  it('lists every GLB with the donor library included', () => {
+    expect(MODEL_FILES).toContain('characters/anim-library.glb')
+    expect(MODEL_FILES.filter((f) => f.startsWith('characters/')).length).toBeGreaterThan(1)
     expect(AUDIO_FILES).toEqual([])
   })
 
-  it('loadAssets resolves with empty maps at Этап-0', async () => {
-    const bundle = await loadAssets()
-    expect(bundle.models.size).toBe(0)
-    expect(bundle.audio.size).toBe(0)
+  it('every registered GLB exists on disk with GLB magic', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const file of MODEL_FILES) {
+      const bytes = readFileSync(new URL(`../src/assets/${file}`, import.meta.url))
+      // GLB magic: 'g' 'l' 'T' 'F'.
+      expect(bytes.subarray(0, 4).toString('ascii')).toBe('glTF')
+    }
+  })
+
+  it('the donor library carries every clip the soldier rig plays', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { SOLDIER_CLIP_MAP } = await import('../src/game/soldier')
+    const bytes = readFileSync(new URL('../src/assets/characters/anim-library.glb', import.meta.url))
+    const jsonLength = bytes.readUInt32LE(12)
+    const json = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8')) as {
+      animations: { name: string }[]
+    }
+    const names = new Set(json.animations.map((a) => a.name))
+    for (const clipName of Object.values(SOLDIER_CLIP_MAP)) {
+      expect(names.has(clipName), `donor clip ${clipName} missing`).toBe(true)
+    }
   })
 })
 

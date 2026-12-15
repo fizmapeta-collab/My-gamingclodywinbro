@@ -4,7 +4,7 @@
  * over plain fields; the THREE camera is updated through updateCamera.
  */
 
-import { resolveCollision, type Arena } from './arena'
+import { resolveCollision, supportHeight, STEP_HEIGHT, type Arena } from './arena'
 import { createLookState, type LookState } from './fpsCamera'
 import { consumeFrameInput } from './touchControls'
 
@@ -40,26 +40,35 @@ const MOVE_SPEED = 6
 const GRAVITY = 18
 const JUMP_VELOCITY = 7
 
-/** Applies one frame of input; returns the new state (pure). */
+/** Applies one frame of input; returns the new state (pure).
+ * `size` is the map's square side, centered on the origin. */
 export function tickPlayer(
   state: PlayerState,
   input: PlayerFrameInput,
   colliders: Arena['colliders'],
+  size = 40,
 ): PlayerState {
   const frame = consumeFrameInput(state.look, input.aimDelta, input.moveStick)
   const nx = state.x + frame.moveX * MOVE_SPEED * input.dt
   const nz = state.z + frame.moveZ * MOVE_SPEED * input.dt
-  const pos = resolveCollision(nx, nz, PLAYER_RADIUS, colliders)
-  // Vertical: integrate gravity, land (and stay) on the ground plane.
-  const y = Math.max(0, state.y + state.vy * input.dt)
-  const landed = y === 0 && state.vy < 0
+  const pos = resolveCollision(nx, nz, PLAYER_RADIUS, colliders, state.y, size)
+  // Vertical: integrate gravity, land on the highest walkable surface
+  // (crate stairs, sniper perches) below the mover, else the ground.
+  const support = supportHeight(pos.x, pos.z, PLAYER_RADIUS, colliders, state.y)
+  const rawY = state.y + state.vy * input.dt
+  const landed = state.vy <= 0 && rawY <= support + 1e-6
+  const y = landed ? support : rawY
+  const grounded = y <= support + 1e-6
   const vy = landed ? 0 : state.vy - GRAVITY * input.dt
-  return { ...state, look: frame.look, x: pos.x, z: pos.z, y, vy, crouching: state.crouching }
+  // Snapping up onto a step the collision pass climbed over would look
+  // like flight; keep feet at the support only when close to it.
+  const settled = grounded && y - support <= STEP_HEIGHT ? support : y
+  return { ...state, look: frame.look, x: pos.x, z: pos.z, y: settled, vy: landed ? 0 : vy, crouching: state.crouching }
 }
 
-/** Starts a jump; only from the ground. Pure. */
+/** Starts a jump; only when grounded (vy is 0 exactly on a landed frame). Pure. */
 export function jump(state: PlayerState): PlayerState {
-  if (state.y > 0) return state
+  if (state.vy !== 0) return state
   return { ...state, vy: JUMP_VELOCITY }
 }
 

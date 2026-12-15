@@ -6,7 +6,7 @@
 
 import * as THREE from 'three'
 
-/** Arena is a square of this size, centered on the origin. */
+/** Default (Этап-0 test arena) square side, centered on the origin. */
 export const ARENA_SIZE = 40
 
 /** Deterministic cover-box layout: [x, z, width, height, depth]. */
@@ -26,33 +26,57 @@ export const COVER_BOXES: readonly (readonly [number, number, number, number, nu
 export interface Arena {
   group: THREE.Group
   /** Collision boxes as axis-aligned rectangles on the ground plane. */
-  colliders: { minX: number; maxX: number; minZ: number; maxZ: number }[]
+  colliders: Collider[]
 }
 
-function collidersFor(box: readonly [number, number, number, number, number]): {
+/**
+ * An axis-aligned obstacle: an XZ rectangle with a walkable top height
+ * (`top`); `undefined` means the collider always blocks, whatever the
+ * mover's height.
+ */
+export interface Collider {
   minX: number
   maxX: number
   minZ: number
   maxZ: number
-} {
-  const [x, z, w, , d] = box
-  return { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 }
+  /** World-space Y of the box top; undefined = infinitely tall. */
+  top?: number
+  /** World-space Y of the box base; 0 by default (lids have it above 0). */
+  bottom?: number
+}
+
+/** Step height: obstacles up to this much above the mover's feet are climbed, not blocked. */
+export const STEP_HEIGHT = 0.7
+
+/** Standing height of the mover: lids at or above this over the feet are walked under. */
+export const MOVER_HEIGHT = 1.9
+
+function collidersFor(box: readonly [number, number, number, number, number]): Collider {
+  const [x, z, w, h, d] = box
+  return { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, top: h }
 }
 
 /**
- * Slides a circle of `radius` out of every collider it overlaps.
- * Pure: takes and returns a position; iterated axis resolution keeps the
- * player from tunneling through cover at walk speed.
+ * Slides a circle of `radius` out of every collider it overlaps. Pure:
+ * takes and returns a position; iterated axis resolution keeps the
+ * player from tunneling through cover at walk speed. Obstacles whose
+ * top is at most `feetY + STEP_HEIGHT` are stepped over (climbable
+ * crate stairs), the rest block.
  */
 export function resolveCollision(
   x: number,
   z: number,
   radius: number,
-  colliders: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[],
+  colliders: readonly Collider[],
+  feetY = 0,
+  size = ARENA_SIZE,
 ): { x: number; z: number } {
   let px = x
   let pz = z
   for (const c of colliders) {
+    if (c.top !== undefined && c.top <= feetY + STEP_HEIGHT) continue
+    // Lids above the head (warehouse roofs) do not block ground movement.
+    if (c.bottom !== undefined && c.bottom >= feetY + MOVER_HEIGHT) continue
     const nearestX = Math.max(c.minX, Math.min(px, c.maxX))
     const nearestZ = Math.max(c.minZ, Math.min(pz, c.maxZ))
     const dx = px - nearestX
@@ -78,10 +102,37 @@ export function resolveCollision(
     }
   }
   // Arena bounds: keep the player inside the square.
-  const limit = ARENA_SIZE / 2 - radius
+  const limit = size / 2 - radius
   px = Math.max(-limit, Math.min(limit, px))
   pz = Math.max(-limit, Math.min(limit, pz))
   return { x: px, z: pz }
+}
+
+/**
+ * Height of the highest walkable surface under a circle at (x, z) that
+ * the mover at `feetY` can stand on — 0 (ground plane) when none does.
+ * Pure; called with the mover's previous feet height, so ledges above it
+ * are never treated as ground.
+ */
+export function supportHeight(
+  x: number,
+  z: number,
+  radius: number,
+  colliders: readonly Collider[],
+  feetY: number,
+): number {
+  let best = 0
+  for (const c of colliders) {
+    if (c.top === undefined || c.top > feetY + STEP_HEIGHT) continue
+    if ((c.bottom ?? 0) >= feetY + STEP_HEIGHT) continue
+    const nearestX = Math.max(c.minX, Math.min(x, c.maxX))
+    const nearestZ = Math.max(c.minZ, Math.min(z, c.maxZ))
+    const dx = x - nearestX
+    const dz = z - nearestZ
+    if (dx * dx + dz * dz > radius * radius) continue
+    if (c.top > best) best = c.top
+  }
+  return best
 }
 
 /** Builds the arena meshes with the shared cel-shading ramp. */

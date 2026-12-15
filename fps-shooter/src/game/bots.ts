@@ -34,11 +34,13 @@ export function createDummyBot(ramp: THREE.DataTexture, homeX: number, homeZ: nu
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.7, 4, 8), body)
   torso.position.y = 1.15
   torso.castShadow = true
+  torso.name = 'torso'
   root.add(torso)
 
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), body)
   head.position.y = 1.75
   head.castShadow = true
+  head.name = 'head'
   root.add(head)
 
   for (const side of [-1, 1]) {

@@ -10,7 +10,9 @@ import type { SimConfig } from './config'
 
 export type ResourceKind = 'wood' | 'stone' | 'food'
 
-export type VillagerAction = 'idle' | 'walk' | 'work' | 'build' | 'sleep' | 'eat' | 'pray'
+export type VillagerAction = 'idle' | 'walk' | 'work' | 'build' | 'sleep' | 'eat' | 'pray' | 'dying' | 'hide' | 'farm'
+
+export type DeathCause = 'starvation' | 'wolves' | 'oldAge'
 
 export interface Cargo {
   kind: ResourceKind
@@ -25,6 +27,8 @@ export type VillagerTask =
   | { kind: 'gather'; resource: ResourceKind; phase: 'toSpot' | 'gathering' | 'toStock' }
   | { kind: 'haulWood'; siteId: number; phase: 'toStock' | 'toSite' }
   | { kind: 'construct'; siteId: number }
+  | { kind: 'farm'; siteId: number; phase: 'toFarm' | 'working' }
+  | { kind: 'hide' }
   | { kind: 'eat' }
   | { kind: 'sleep' }
   | { kind: 'pray' }
@@ -49,6 +53,14 @@ export interface Villager {
   target: { x: number; z: number } | null
   /** Round-robin animation slot so mixers update in shifted phases. */
   readonly animSlot: number
+  /** Seconds alive (adult on placement); old age reads it in late eras. */
+  age: number
+  /** Seconds hunger has been pinned at 0 (starveDeathSeconds → dying). */
+  starvingFor: number
+  /** Dying window remaining; null = not dying. Blessing resets it. */
+  dyingTimer: number | null
+  /** Set when the dying window opens; the grave/toast read it. */
+  deathCause: DeathCause | null
 }
 
 export interface Point {
@@ -58,13 +70,15 @@ export interface Point {
 
 export interface BuildSite {
   readonly id: number
-  readonly kind: 'hut'
+  readonly kind: 'hut' | 'farm' | 'workshop' | 'temple'
   x: number
   z: number
   woodDelivered: number
   readonly woodNeeded: number
   /** Built fraction 0..1. */
   progress: number
+  /** Stone required up front (workshop/temple); deducted at placement. */
+  readonly stoneNeeded: number
 }
 
 /** What the FSM may touch in the world — implemented by the settlement. */
@@ -82,6 +96,18 @@ export interface WorldView {
   idol(): Point | null
   /** Injected randomness (deterministic in tests). */
   rng(): number
+  /** Current era, 1-based (old age reads it). Defaults to 1. */
+  era?(): number
+  /** Wolves prowl right now — everyone who can runs to shelter. */
+  wolvesActive?(): boolean
+  /** Nearest shelter to a villager position, or null when there are no huts. */
+  shelter?(x: number, z: number): Point | null
+  /** An underworked farm, or null (era 2+). */
+  farmSpot?(): (Point & { id: number }) | null
+  /** Farm yield multiplier right now (rain boosts, drought wilts). */
+  farmYieldMultiplier?(): number
+  /** The tribe is in mourning — mood cannot recover. */
+  mourning?(): boolean
 }
 
 export type SimEffect =
@@ -94,6 +120,10 @@ export type SimEffect =
   | { type: 'build'; siteId: number; seconds: number }
   | { type: 'eat'; amount: number }
   | { type: 'faith'; amount: number }
+  /** Worked a farm slot for seconds (food accrues at apply time). */
+  | { type: 'farmWork'; siteId: number; seconds: number }
+  /** The dying window closed — the villager is gone (cause set). */
+  | { type: 'die'; villagerId: number; cause: DeathCause }
 
 const ARRIVE_EPS = 0.3
 
@@ -112,6 +142,10 @@ export function createVillager(id: number, name: string, x: number, z: number, a
     cargo: null,
     target: null,
     animSlot,
+    age: 0,
+    starvingFor: 0,
+    dyingTimer: null,
+    deathCause: null,
   }
 }
 
@@ -123,8 +157,10 @@ export function isSleepy(v: Villager, config: SimConfig): boolean {
   return v.energy < config.needs.sleepyThreshold
 }
 
-/** Renderer-facing action, derived from the task (single source of truth). */
+/** Renderer-facing action, derived from the task (single source of truth).
+ * Dying overrides everything — the state is on the villager, not a task. */
 export function villagerAction(v: Villager): VillagerAction {
+  if (v.dyingTimer !== null) return 'dying'
   const t = v.task
   if (!t) return 'idle'
   switch (t.kind) {
@@ -140,7 +176,16 @@ export function villagerAction(v: Villager): VillagerAction {
       return t.phase === 'gathering' ? 'work' : 'walk'
     case 'haulWood':
       return 'walk'
+    case 'farm':
+      return t.phase === 'working' ? 'work' : 'walk'
+    case 'hide':
+      return 'hide'
   }
+}
+
+/** A villager is dying when the blessing window is open. */
+export function isDying(v: Villager): boolean {
+  return v.dyingTimer !== null
 }
 
 /** Walks toward the target; true on arrival. */
@@ -164,7 +209,13 @@ function stepWalk(v: Villager, speed: number, dt: number): boolean {
 }
 
 /** Ticks needs for dt seconds of the given activity. */
-function tickNeeds(v: Villager, activity: 'work' | 'walk' | 'idle' | 'sleep', config: SimConfig, dt: number): void {
+function tickNeeds(
+  v: Villager,
+  activity: 'work' | 'walk' | 'idle' | 'sleep',
+  config: SimConfig,
+  dt: number,
+  mourning = false,
+): void {
   const n = config.needs
   v.hunger = Math.max(0, v.hunger - n.hungerDrainPerSecond * dt)
   if (activity === 'sleep') {
@@ -175,7 +226,8 @@ function tickNeeds(v: Villager, activity: 'work' | 'walk' | 'idle' | 'sleep', co
     v.energy = Math.max(0, v.energy - drain * dt)
   }
   const bad = v.hunger < n.moodBadNeeds || v.energy < n.moodBadNeeds
-  const good = v.hunger > n.moodGoodNeeds && v.energy > n.moodGoodNeeds
+  // Траур: настроение не восстанавливается весь день траура.
+  const good = !mourning && v.hunger > n.moodGoodNeeds && v.energy > n.moodGoodNeeds
   if (bad) v.mood = Math.max(0, v.mood - n.moodLossPerSecond * dt)
   else if (good) v.mood = Math.min(100, v.mood + n.moodGainPerSecond * dt)
 }
@@ -203,10 +255,61 @@ function startPrayer(v: Villager, world: WorldView): void {
 export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffect[] {
   const config = world.config
   const effects: SimEffect[] = []
+  const mourning = world.mourning?.() ?? false
+  v.age += dt
+
+  // ---- Dying overrides everything: the blessing window counts down ----
+  if (v.dyingTimer !== null) {
+    v.dyingTimer -= dt
+    if (v.dyingTimer <= 0) {
+      v.dyingTimer = null
+      const cause = v.deathCause ?? 'starvation'
+      effects.push({ type: 'die', villagerId: v.id, cause })
+    }
+    return effects
+  }
+
+  // ---- Starvation rule: hunger at 0 and staying there → dying ----
+  if (v.hunger <= 0) {
+    v.starvingFor += dt
+    if (v.starvingFor >= config.death.starveDeathSeconds) {
+      startDying(v, 'starvation', config)
+      return effects
+    }
+  } else {
+    v.starvingFor = 0
+  }
+
+  // ---- Old age: only in late eras, staggered by the injected rng ----
+  const era = world.era?.() ?? 1
+  if (era >= config.death.oldAgeEra) {
+    const lifespan = config.death.lifespanSeconds + world.rng() * config.death.oldAgeSpreadSeconds
+    if (v.age >= lifespan) {
+      startDying(v, 'oldAge', config)
+      return effects
+    }
+  }
 
   // ---- Priority overrides (they cancel the current task) ----
   const task = v.task
-  if (task?.kind !== 'sleep' && task?.kind !== 'eat') {
+  const wolves = world.wolvesActive?.() ?? false
+  if (wolves && task?.kind !== 'hide' && task?.kind !== 'eat') {
+    // Wolves outrank sleep: nobody sleeps through a raid. Eating may
+    // finish first — a meal takes 3s against a wolf's seconds.
+    const shelter = world.shelter?.(v.x, v.z) ?? null
+    if (shelter) {
+      v.task = { kind: 'hide' }
+      v.cargo = null
+      walkTo(v, shelter)
+    } else {
+      v.task = null
+      v.timer = 0
+    }
+  } else if (!wolves && task?.kind === 'hide') {
+    // Raid over: back to work.
+    v.task = null
+    v.timer = 0
+  } else if (task?.kind !== 'sleep' && task?.kind !== 'eat' && task?.kind !== 'hide') {
     if (isSleepy(v, config)) {
       v.task = { kind: 'sleep' }
       v.target = null
@@ -220,13 +323,13 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
 
   switch (v.task?.kind ?? 'idle') {
     case 'idle':
-      tickNeeds(v, 'idle', config, dt)
+      tickNeeds(v, 'idle', config, dt, mourning)
       v.timer -= dt
       if (v.timer <= 0) assignTask(v, world)
       break
 
     case 'sleep':
-      tickNeeds(v, 'sleep', config, dt)
+      tickNeeds(v, 'sleep', config, dt, mourning)
       if (v.energy >= config.needs.restedThreshold) {
         v.task = null
         v.timer = 0.5
@@ -235,10 +338,10 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
 
     case 'eat': {
       if (v.target) {
-        tickNeeds(v, 'walk', config, dt)
+        tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) v.timer = config.needs.eatDurationSeconds
       } else {
-        tickNeeds(v, 'idle', config, dt)
+        tickNeeds(v, 'idle', config, dt, mourning)
         v.timer -= dt
         if (v.timer <= 0) {
           effects.push({ type: 'eat', amount: config.needs.eatFoodCost })
@@ -254,13 +357,13 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
       const t = v.task?.kind === 'gather' ? v.task : null
       if (!t) break
       if (t.phase === 'toSpot') {
-        tickNeeds(v, 'walk', config, dt)
+        tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) {
           t.phase = 'gathering'
           v.timer = config.work.gatherSeconds
         }
       } else if (t.phase === 'gathering') {
-        tickNeeds(v, 'work', config, dt)
+        tickNeeds(v, 'work', config, dt, mourning)
         v.timer -= dt
         if (v.timer <= 0) {
           v.cargo = { kind: t.resource, amount: config.work.carryAmount }
@@ -269,7 +372,7 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
           walkTo(v, world.stockpile)
         }
       } else {
-        tickNeeds(v, 'walk', config, dt)
+        tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) {
           const cargo = v.cargo
           if (cargo) effects.push({ type: 'deliver', resource: cargo.kind, amount: cargo.amount })
@@ -285,7 +388,7 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
       const t = v.task?.kind === 'haulWood' ? v.task : null
       if (!t) break
       if (t.phase === 'toStock') {
-        tickNeeds(v, 'walk', config, dt)
+        tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) {
           const take = Math.min(config.work.carryAmount, world.stock('wood'))
           if (take <= 0) {
@@ -302,7 +405,7 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
           if (site && site.id === t.siteId) walkTo(v, site)
         }
       } else {
-        tickNeeds(v, 'walk', config, dt)
+        tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) {
           const cargo = v.cargo
           if (cargo) effects.push({ type: 'siteWood', siteId: t.siteId, amount: cargo.amount })
@@ -328,18 +431,59 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
         startPrayer(v, world)
         break
       }
-      tickNeeds(v, 'work', config, dt)
+      tickNeeds(v, 'work', config, dt, mourning)
       effects.push({ type: 'build', siteId: t.siteId, seconds: dt })
       if (site.progress >= 1) startPrayer(v, world)
       break
     }
 
+    case 'farm': {
+      const t = v.task?.kind === 'farm' ? v.task : null
+      if (!t) break
+      const farm = world.farmSpot?.()
+      if (t.phase === 'toFarm') {
+        tickNeeds(v, 'walk', config, dt, mourning)
+        if (!farm || farm.id !== t.siteId) {
+          // Farm wilted, destroyed or fully staffed — find other work.
+          v.task = null
+          v.timer = 0
+          break
+        }
+        if (stepWalk(v, config.work.walkSpeed, dt)) t.phase = 'working'
+      } else {
+        tickNeeds(v, 'work', config, dt, mourning)
+        if (!farm || farm.id !== t.siteId) {
+          v.task = null
+          v.timer = 0
+          break
+        }
+        effects.push({ type: 'farmWork', siteId: t.siteId, seconds: dt })
+      }
+      break
+    }
+
+    case 'hide': {
+      if (wolves) {
+        if (v.target) {
+          tickNeeds(v, 'walk', config, dt, mourning)
+          stepWalk(v, config.work.walkSpeed, dt)
+        } else {
+          // In shelter: wait the raid out.
+          tickNeeds(v, 'idle', config, dt, mourning)
+        }
+      } else {
+        v.task = null
+        v.timer = 0
+      }
+      break
+    }
+
     case 'pray': {
       if (v.target) {
-        tickNeeds(v, 'walk', config, dt)
+        tickNeeds(v, 'walk', config, dt, mourning)
         stepWalk(v, config.work.walkSpeed, dt)
       } else {
-        tickNeeds(v, 'idle', config, dt)
+        tickNeeds(v, 'idle', config, dt, mourning)
         v.timer -= dt
         effects.push({ type: 'faith', amount: config.faith.faithPerSecond * dt })
         if (v.timer <= 0) {
@@ -354,9 +498,25 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
   return effects
 }
 
+/** Opens the dying window (the blessing may still save the villager). */
+function startDying(v: Villager, cause: DeathCause, config: SimConfig): void {
+  v.deathCause = cause
+  v.dyingTimer = config.death.blessingWindowSeconds
+  v.task = null
+  v.target = null
+  v.cargo = null
+}
+
 /** Picks the next task from what the world offers (priority order). */
 function assignTask(v: Villager, world: WorldView): void {
   const config = world.config
+  // Farms beat gathering: better food per second while they yield.
+  const farm = world.farmSpot?.()
+  if (farm) {
+    v.task = { kind: 'farm', siteId: farm.id, phase: 'toFarm' }
+    walkTo(v, farm)
+    return
+  }
   const site = world.buildSite()
   if (site) {
     if (site.woodDelivered < site.woodNeeded) {

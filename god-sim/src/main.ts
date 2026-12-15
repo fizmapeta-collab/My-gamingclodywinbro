@@ -2,27 +2,68 @@
  * God-sim entry point: boots the scene, wires the touch controller, HUD,
  * menus and the save manager into one loop. Day/night runs ~2 minutes;
  * progress autosaves every 30 seconds into localStorage (godsim:save1).
+ *
+ * Part 3 (spec art_Bq4aCv5s §3): god powers priced in faith, world
+ * events (wolves at night, storms, drought, the wanderer), era
+ * transitions with population caps, villager death (starvation, wolves,
+ * old age) with graves, mourning and the blessing rescue, and the intro
+ * cutscene that plays on «Новый мир» only.
  */
 import './styles.css'
 import { AudioManager } from './engine/audio'
 import { GodScene } from './game/godScene'
 import {
   BRUSH_FAITH_COST,
-  canAfford,
   createInitialState,
   tickState,
   type GameState,
 } from './game/gameState'
 import { GodSimSaveManager } from './game/save'
 import { rotateOrbit, zoomOrbit, type OrbitState } from './game/orbitCamera'
-import { GodTouchController, isBrushTool, type ToolId } from './game/touchControls'
-import { createUi } from './game/ui'
+import {
+  createIntro,
+  introDarkness,
+  introIslandRise,
+  introOrbitAngle,
+  introSubtitle,
+  skipIntro,
+  tickIntro,
+  type IntroState,
+} from './game/intro'
+import { dayPhase, DAY_LENGTH_SECONDS, lightingAt } from './game/sky'
+import {
+  GodTouchController,
+  isBrushTool,
+  type ToolId,
+} from './game/touchControls'
+import { createUi, type UiHandles } from './game/ui'
+import { EventDirector, type EventOccurrence } from './sim/events'
+import { canCastPower, GOD_POWERS, powerCost, type GodPowerId } from './sim/powers'
+import { readyEraTransition } from './sim/era'
+import { Settlement } from './sim/settlement'
+import { SIM_CONFIG } from './sim/config'
 
 const AUTOSAVE_SECONDS = 30
 const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 75 }
-/** Population displayed in the HUD comes from the settlement, not the bare state. */
-function livePopulation(state: GameState, placed: number): number {
-  return Math.max(state.population, placed)
+/** Rain cast lasts as long as a storm would. */
+const RAIN_DURATION_SECONDS = 40
+
+const EVENT_TOASTS: Readonly<Record<string, string>> = {
+  wolvesArrived: '🐺 Волки вышли на охоту! Жители прячутся по хижинам',
+  wolvesLeft: 'Волки ушли',
+  stormStarted: '⛈ Гроза! Молнии поджигают деревья',
+  droughtStarted: '☀ Засуха! Фермы вянут',
+  wandererArrived: '🚶 Странник присоединился к поселению',
+}
+
+/** Population/resources/faith displayed in the HUD live in the settlement. */
+function syncedState(state: GameState, settlement: Settlement): GameState {
+  return {
+    ...state,
+    faith: settlement.faith,
+    population: settlement.villagers.length,
+    resources: { ...settlement.resources },
+  }
 }
 
 function boot(): void {
@@ -33,6 +74,7 @@ function boot(): void {
   const scene = new GodScene(canvas)
   const saveManager = new GodSimSaveManager()
   const audio = new AudioManager()
+  const events = new EventDirector(SIM_CONFIG)
   let state: GameState = createInitialState()
   let orbit: OrbitState = { ...START_ORBIT }
   let tool: ToolId = 'camera'
@@ -40,6 +82,10 @@ function boot(): void {
   let elapsed = 0
   /** Villagers tap-placed with the camera tool before births take over. */
   let firstPlaced = 0
+  /** Intro plays on «Новый мир» only; «Продолжить» never sees it. */
+  let intro: IntroState | null = null
+  /** The Great Temple finale shows once; afterwards it is free play. */
+  let finaleShown = false
 
   const ui = createUi(uiRoot, {
     onTool(id): void {
@@ -48,7 +94,7 @@ function boot(): void {
       canvas.style.cursor = isBrushTool(id) ? 'crosshair' : 'grab'
     },
     onSave(): void {
-      const ok = saveManager.save(scene.terrain, scene.exportObjects(), state)
+      const ok = saveManager.save(scene.terrain, scene.exportObjects(), syncedState(state, scene.settlement))
       ui.toast(ok ? 'Мир сохранён' : 'Не удалось сохранить')
       ui.showPause(false)
       paused = false
@@ -56,6 +102,12 @@ function boot(): void {
     onNewWorld(): void {
       scene.resetWorld()
       state = createInitialState()
+      // The god pool starts with the initial faith; the settlement owns it.
+      scene.settlement.faith = state.faith
+      scene.settlement.epoch = 1
+      ui.setEra(1)
+      intro = createIntro()
+      finaleShown = false
       ui.showPause(false)
       ui.hideStart()
       paused = false
@@ -76,11 +128,111 @@ function boot(): void {
       if (saved) {
         scene.loadWorld(saved.terrain, saved.objects)
         state = saved.state
+        scene.settlement.faith = state.faith
+        scene.settlement.epoch = state.epoch
+        ui.setEra(state.epoch)
       }
+      // «Продолжить» не повторяет интро.
+      intro = null
+      ui.setIntroDarkness(0)
+      ui.setIntroSubtitle(null)
       ui.hideStart()
       paused = false
     },
-  })
+    onPower(id): void {
+      // Досмотренное/пропущенное интро (done) не мешает — блокирует только активная катсцена.
+      if (intro && !intro.done) return
+      const settlement = scene.settlement
+      const cast = canCastPower(settlement.faith, id, SIM_CONFIG)
+      if (!cast.ok) {
+        ui.toast(`Мало веры: сила «${powerLabel(id)}» стоит ${powerCost(id, SIM_CONFIG)}`)
+        return
+      }
+      // Targeted powers arm the tool and apply at the tap point;
+      // global ones cast right from the button.
+      if (id === 'lightning' || id === 'blessing') {
+        tool = id
+        ui.setActiveTool(id)
+        ui.toast(id === 'lightning' ? 'Выберите точку удара молнии' : 'Выберите, кого благословить')
+        return
+      }
+      if (!applyPower(id, null)) return
+      settlement.spendFaith(powerCost(id, SIM_CONFIG))
+    },
+    onPlaceBuilding(kind): void {
+      tool = kind === 'farm' ? 'place-farm' : kind === 'workshop' ? 'place-workshop' : 'place-temple'
+      ui.setActiveTool(tool)
+      ui.toast(kind === 'temple' ? 'Выберите место для Великого храма' : 'Выберите место для постройки')
+    },
+  }, SIM_CONFIG)
+
+  function powerLabel(id: GodPowerId): string {
+    return GOD_POWERS.find((p) => p.id === id)?.label ?? id
+  }
+
+  /** Applies a god power at an optional tap point; false = nothing to affect. */
+  function applyPower(id: GodPowerId, point: { x: number; z: number } | null): boolean {
+    const settlement = scene.settlement
+    switch (id) {
+      case 'inspire': {
+        if (settlement.villagers.length === 0) {
+          ui.toast('Некому вдохновлять — жителей ещё нет')
+          return false
+        }
+        settlement.inspire()
+        ui.toast('✨ Вдохновение: настроение жителей выросло')
+        return true
+      }
+      case 'rain': {
+        for (const o of events.summonRain(RAIN_DURATION_SECONDS)) handleOccurrence(o)
+        ui.toast('🌧 Дождь: фермы ускоряются, огни гаснут')
+        return true
+      }
+      case 'sun': {
+        for (const o of events.summonSun()) handleOccurrence(o)
+        ui.toast('☀ Солнце: небо чисто')
+        return true
+      }
+      case 'lightning': {
+        if (!point) return false
+        scene.strikeBolt(point.x, point.z)
+        const trees = scene.exportObjects().filter((o) => o.type === 'tree')
+        for (const o of events.lightningStrike(point.x, point.z, trees)) handleOccurrence(o)
+        return true
+      }
+      case 'blessing': {
+        if (!point) return false
+        const result = settlement.blessAt(point.x, point.z)
+        if (result.saved && result.villager) {
+          ui.toast(`🙏 Благословение спасло ${result.villager.name}!`)
+          return true
+        }
+        if (result.villager) {
+          ui.toast(`🙏 ${result.villager.name} почувствовал поддержку`)
+          return true
+        }
+        ui.toast('Рядом никого — благословение не применилось')
+        return false
+      }
+    }
+  }
+
+  /** Event occurrences → settlement effects, scene fx and toasts. */
+  function handleOccurrence(o: EventOccurrence): void {
+    const toast = EVENT_TOASTS[o.kind]
+    if (toast) ui.toast(toast)
+    if (o.kind === 'wolfKill' && o.villagerId !== undefined) {
+      scene.settlement.killByWolf(o.villagerId)
+      if (o.x !== undefined && o.z !== undefined) scene.spawnSpirit(o.x, o.z)
+    }
+    if (o.kind === 'wandererArrived') {
+      const angle = Math.random() * Math.PI * 2
+      scene.settlement.spawnVillager(Math.cos(angle) * 20, Math.sin(angle) * 20)
+    }
+    if (o.kind === 'treeIgnited' && o.x !== undefined && o.z !== undefined) {
+      ui.toast('🔥 Дерево загорелось')
+    }
+  }
 
   const controller = new GodTouchController({
     onRotate(dx, dy): void {
@@ -92,6 +244,14 @@ function boot(): void {
       scene.applyOrbit(orbit)
     },
     onTap(x, y): void {
+      // Any tap skips the intro.
+      if (intro && !intro.done) {
+        intro = skipIntro(intro)
+        ui.setIntroDarkness(introDarkness(intro))
+        ui.setIntroSubtitle(introSubtitle(intro))
+        scene.setIslandRise(introIslandRise(intro))
+        return
+      }
       // Camera tool with no village yet: the first two taps place people.
       if (firstPlaced < 2) {
         const added = scene.placeFirstVillagers(x, y)
@@ -101,18 +261,38 @@ function boot(): void {
         }
         return
       }
+      // Targeted powers and building blueprints apply at the tap point.
+      const point = scene.terrainPointAt(x, y)
+      if (point && (tool === 'lightning' || tool === 'blessing')) {
+        const cost = powerCost(tool, SIM_CONFIG)
+        const cast = canCastPower(scene.settlement.faith, tool, SIM_CONFIG)
+        if (!cast.ok) {
+          ui.toast(`Мало веры: нужно ${cost}`)
+          return
+        }
+        if (applyPower(tool, point)) scene.settlement.spendFaith(cost)
+        return
+      }
+      if (point && (tool === 'place-farm' || tool === 'place-workshop' || tool === 'place-temple')) {
+        const kind: 'farm' | 'workshop' | 'temple' =
+          tool === 'place-farm' ? 'farm' : tool === 'place-workshop' ? 'workshop' : 'temple'
+        const site = scene.settlement.placeSite(kind, point.x, point.z)
+        ui.toast(site ? 'Стройка начата — жители принесут материалы' : 'Не хватает ресурсов для постройки')
+        tool = 'camera'
+        ui.setActiveTool(tool)
+        return
+      }
       const picked = scene.selectAt(x, y)
       if (picked !== null) ui.toast(`Выбрано: ${picked}`)
     },
     onPaint(x, y): void {
-      if (!canAfford(state, BRUSH_FAITH_COST)) {
+      if (scene.settlement.faith < BRUSH_FAITH_COST) {
         ui.toast('Мало веры для лепки')
         return
       }
       const result = scene.paint(tool, x, y)
       if (result.changedHeights > 0 || result.added > 0 || result.pruned > 0) {
-        const next = state.faith - BRUSH_FAITH_COST
-        state = { ...state, faith: Math.max(0, next) }
+        scene.settlement.spendFaith(BRUSH_FAITH_COST)
       }
     },
   })
@@ -143,6 +323,7 @@ function boot(): void {
   scene.resize(window.innerWidth, window.innerHeight)
   scene.applyOrbit(orbit)
   ui.setActiveTool(tool)
+  ui.setEra(state.epoch)
   ui.updateHud(state)
 
   // Start screen: offer continue only with a valid save.
@@ -154,6 +335,35 @@ function boot(): void {
       scene,
       state: (): GameState => state,
       orbit: (): OrbitState => orbit,
+      events,
+      intro: (): IntroState | null => intro,
+    }
+  }
+
+  /** Era transitions and the Great Temple finale, checked once per frame. */
+  function checkEraAndFinale(): void {
+    const s = scene.settlement
+    const progress = {
+      epoch: s.epoch,
+      huts: s.huts.length,
+      food: s.resources.food,
+      faith: s.faith,
+      farms: s.farms.length,
+      workshops: s.workshops,
+      hasIdol: s.huts.length > 0,
+      templeBuilt: s.templeBuilt,
+    }
+    const next = readyEraTransition(progress, SIM_CONFIG)
+    if (next !== null) {
+      s.epoch = next
+      state.epoch = next
+      ui.setEra(next)
+      ui.toast(next === 2 ? '📖 Новая эпоха: Община! Кап населения 20' : '📖 Новая эпоха: Цивилизация! Кап населения 50')
+      return
+    }
+    if (s.templeBuilt && !finaleShown) {
+      finaleShown = true
+      ui.showFinale()
     }
   }
 
@@ -161,18 +371,52 @@ function boot(): void {
   function frame(now: number): void {
     const dt = Math.min(0.1, (now - last) / 1000)
     last = now
-    if (!paused) {
+
+    // Intro staging: darkness veil, island rise, flyby, the voice line.
+    if (intro) {
+      if (!intro.done && !paused) intro = tickIntro(intro, dt)
+      ui.setIntroDarkness(introDarkness(intro))
+      ui.setIntroSubtitle(introSubtitle(intro))
+      scene.setIslandRise(introIslandRise(intro))
+      if (intro.phase === 'orbit' || intro.phase === 'voice') {
+        const angle = introOrbitAngle(intro)
+        scene.applyOrbit({ ...START_ORBIT, yaw: START_ORBIT.yaw + angle, distance: intro.phase === 'voice' ? 55 : 75 })
+      }
+    }
+
+    const simulating = !paused && (!intro || intro.done)
+    if (simulating) {
       state = tickState(state, dt)
+      // Event world: night wolves, storms, drought, the wanderer.
+      const phase = dayPhase(state.timeOfDay, DAY_LENGTH_SECONDS)
+      const isNight = lightingAt(phase).elevation < 0
+      const s = scene.settlement
+      events.setTreePool(scene.exportObjects().filter((o) => o.type === 'tree'))
+      const occurrences = events.tick(dt, {
+        isNight,
+        villagers: s.villagers.map((v) => ({ id: v.id, x: v.x, z: v.z })),
+        shelters: s.huts,
+        trees: scene.exportObjects().filter((o) => o.type === 'tree'),
+        averageMood: s.villagers.reduce((sum, v) => sum + v.mood, 0) / Math.max(1, s.villagers.length),
+      })
+      for (const o of occurrences) handleOccurrence(o)
+
+      s.tick(dt, { wolvesActive: events.wolvesActive, farmYieldMultiplier: events.farmYieldMultiplier })
+      checkEraAndFinale()
+      scene.setWeather(events.weather)
+      scene.syncWorldFx(s.graves, events.wolves, events.fires, s)
       scene.updateVillagers(dt)
+
       elapsed += dt
       if (elapsed >= AUTOSAVE_SECONDS) {
         elapsed = 0
-        saveManager.save(scene.terrain, scene.exportObjects(), state)
+        saveManager.save(scene.terrain, scene.exportObjects(), syncedState(state, s))
       }
     }
+
     scene.update(paused ? 0 : dt, state.timeOfDay)
     scene.render()
-    ui.updateHud({ ...state, population: livePopulation(state, firstPlaced) })
+    ui.updateHud(syncedState(state, scene.settlement))
     requestAnimationFrame(frame)
   }
   requestAnimationFrame(frame)
@@ -186,7 +430,7 @@ try {
   const fallback = document.querySelector<HTMLElement>('#ui')
   if (fallback) {
     fallback.innerHTML = ''
-    const ui = createUi(fallback, {
+    const ui: UiHandles = createUi(fallback, {
       onTool: (): void => undefined,
       onSave: (): void => undefined,
       onNewWorld: (): void => window.location.reload(),
@@ -194,6 +438,8 @@ try {
       onResume: (): void => undefined,
       onToggleSound: (): void => undefined,
       onContinue: (): void => window.location.reload(),
+      onPower: (): void => undefined,
+      onPlaceBuilding: (): void => undefined,
     })
     ui.showError(`Не удалось запустить WebGL: ${message}. Обновите страницу или откройте в другом браузере.`)
   } else {

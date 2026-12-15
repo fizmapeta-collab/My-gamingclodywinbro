@@ -6,9 +6,36 @@
  */
 import { isTap, pinchFactor, type OrbitState } from './orbitCamera'
 
-export type ToolId = 'camera' | 'raise' | 'lower' | 'water' | 'forest' | 'stones'
+export type ToolId =
+  | 'camera'
+  | 'raise'
+  | 'lower'
+  | 'water'
+  | 'forest'
+  | 'stones'
+  // God powers (targeted ones apply at the tap point).
+  | 'inspire'
+  | 'rain'
+  | 'sun'
+  | 'lightning'
+  | 'blessing'
+  // Building blueprints placed at the tap point.
+  | 'place-farm'
+  | 'place-workshop'
+  | 'place-temple'
 
 export const BRUSH_TOOLS: readonly ToolId[] = ['raise', 'lower', 'water', 'forest', 'stones']
+
+/** Tools whose short still touch is a tap: the camera and everything
+ * applied at a point (powers, building blueprints). */
+export const TAP_TOOLS: readonly ToolId[] = [
+  'camera',
+  'lightning',
+  'blessing',
+  'place-farm',
+  'place-workshop',
+  'place-temple',
+]
 
 export function isBrushTool(tool: ToolId): boolean {
   return BRUSH_TOOLS.includes(tool)
@@ -104,7 +131,7 @@ export class GodTouchController {
     this.pointers.delete(id)
     if (this.pointers.size < 2) this.prevPinchSpan = 0
 
-    if (this.pointers.size === 0 && !p.painted && tool === 'camera') {
+    if (this.pointers.size === 0 && !p.painted && TAP_TOOLS.includes(tool)) {
       if (isTap(p.startX, p.startY, p.x, p.y, this.now() - p.startTime)) {
         this.handlers.onTap(p.x, p.y)
       }

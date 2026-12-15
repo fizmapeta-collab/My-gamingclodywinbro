@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { SIM_CONFIG } from '../src/sim/config'
 import { Settlement } from '../src/sim/settlement'
+import { DAY_LENGTH_SECONDS } from '../src/game/sky'
 
 const DT = 1 / 30
 const TEN_MINUTES = 600
@@ -68,5 +69,34 @@ describe('первые 10 минут', () => {
     expect(s.huts.length).toBeGreaterThan(0)
     // No runaway: in 10 minutes the tribe stays a tribe (era-1 scale).
     expect(s.villagers.length).toBeLessThan(10)
+  })
+})
+
+describe('баланс смертей (правка 15.12)', () => {
+  it('gives the player time to react; prints the death timing table', () => {
+    const d = SIM_CONFIG.death
+    const e = SIM_CONFIG.events
+    const day = DAY_LENGTH_SECONDS
+    const rows = [
+      `голод: 0 сытости держится ${d.starveDeathSeconds.toFixed(0)}с → окно благословения ${d.blessingWindowSeconds.toFixed(0)}с → смерть`,
+      `волки: ночью каждые ~${e.wolfNightIntervalSeconds.toFixed(0)}с (ночь ≈ ${day / 2}с), стая ${e.wolfPackSize}, укрытие в радиусе ${e.shelterRadius} от хижины`,
+      `старость: с эпохи ${d.oldAgeEra}, жизнь ${d.lifespanSeconds.toFixed(0)}с ≈ ${(d.lifespanSeconds / day).toFixed(1)} дня, разброс ±${d.oldAgeSpreadSeconds.toFixed(0)}с`,
+      `траур: ${(d.mourningSeconds / day).toFixed(1)} дня (настроение не восстанавливается), горе −${d.griefMoodLoss} всем`,
+      `гроза: раз в ~${e.stormIntervalSeconds.toFixed(0)}с на ${e.stormDurationSeconds.toFixed(0)}с, поджог каждые ${e.stormIgniteSeconds.toFixed(0)}с, дерево гаснет за ${e.burnDownSeconds.toFixed(0)}с`,
+      `засуха: раз в ~${e.droughtIntervalSeconds.toFixed(0)}с на ${e.droughtDurationSeconds.toFixed(0)}с (фермы дают 0 еды)`,
+      `странник: приходит при среднем настроении ≥ ${e.wandererMoodThreshold} раз в ${e.wandererCooldownSeconds.toFixed(0)}с`,
+    ]
+    // eslint-disable-next-line no-console
+    console.info(`[balance] смерти:\n${rows.join('\n')}`)
+
+    // Reaction gates: every death telegraphs before it lands.
+    expect(d.starveDeathSeconds).toBeGreaterThanOrEqual(15)
+    expect(d.blessingWindowSeconds).toBeGreaterThanOrEqual(5)
+    // The wolf interval spans more than one night — raids stay an event.
+    expect(e.wolfNightIntervalSeconds).toBeGreaterThan(day / 2)
+    // Old age only reaches villagers in late eras.
+    expect(d.oldAgeEra).toBeGreaterThanOrEqual(2)
+    // A full life is several game days, not one.
+    expect(d.lifespanSeconds).toBeGreaterThan(day * 3)
   })
 })

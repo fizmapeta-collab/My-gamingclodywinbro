@@ -5,10 +5,13 @@
  * gather spots and renders the villagers.
  */
 import { SIM_CONFIG, type SimConfig } from './config'
+import { popCap } from './era'
 import {
   createVillager,
   stepVillager,
+  isDying,
   type BuildSite,
+  type DeathCause,
   type Point,
   type ResourceKind,
   type SimEffect,
@@ -21,10 +24,28 @@ export interface Hut {
   readonly z: number
 }
 
+/** Environment the settlement reads but does not own (events director). */
+export interface SimEnvironment {
+  /** Wolves prowl right now — villagers run for shelter. */
+  wolvesActive: boolean
+  /** Farm yield multiplier (rain boosts, drought wilts). */
+  farmYieldMultiplier: number
+}
+
+export const CALM_ENVIRONMENT: SimEnvironment = { wolvesActive: false, farmYieldMultiplier: 1 }
+
 export interface GatherSpots {
   wood: Point | null
   stone: Point | null
   food: Point | null
+}
+
+export interface Grave {
+  readonly villagerId: number
+  readonly name: string
+  readonly cause: DeathCause
+  readonly x: number
+  readonly z: number
 }
 
 export interface SettlementOptions {
@@ -42,6 +63,10 @@ export interface SettlementSnapshot {
   faith: number
   huts: readonly Hut[]
   site: BuildSite | null
+  farms: number
+  workshops: number
+  templeBuilt: boolean
+  graves: number
 }
 
 let nextVillagerId = 1
@@ -55,6 +80,17 @@ export class Settlement {
   /** Shared stockpile contents. */
   readonly resources = { wood: 0, stone: 0, food: 0 }
   faith = 0
+  /** Era 1-based; main.ts keeps it in sync with the saved GameState. */
+  epoch = 1
+  /** Completed farms (era 2+): worked for food, wilt under drought. */
+  readonly farms: Hut[] = []
+  workshops = 0
+  /** Великий храм построен — финальная сцена, дальше свободная игра. */
+  templeBuilt = false
+  /** Graves of everyone the tribe lost (spirit and renderer read these). */
+  readonly graves: Grave[] = []
+  /** Mourning seconds remaining; while it lasts mood cannot recover. */
+  mourningFor = 0
   private site: BuildSite | null = null
   private birthTimer = 0
   private readonly spots: GatherSpots
@@ -88,20 +124,33 @@ export class Settlement {
     return v
   }
 
-  /** Player-facing blueprint placement; one site at a time. */
-  placeHutSite(x: number, z: number): BuildSite {
+  /** Player-facing blueprint placement; one site at a time. Wood is
+   * hauled to the site by villagers (the spec §2 flow); stone, when the
+   * kind needs it, is deducted from the stockpile up front. */
+  placeSite(kind: 'hut' | 'farm' | 'workshop' | 'temple', x: number, z: number): BuildSite | null {
+    const era = this.config.era
+    const wood = kind === 'hut' ? this.config.limits.hutWoodCost : kind === 'farm' ? era.farmWoodCost : kind === 'workshop' ? era.workshopWoodCost : era.templeWoodCost
+    const stone = kind === 'workshop' ? era.workshopStoneCost : kind === 'temple' ? era.templeStoneCost : 0
+    if (this.resources.stone < stone) return null
+    if (stone > 0) this.resources.stone -= stone
     const site: BuildSite = {
       id: nextSiteId,
-      kind: 'hut',
+      kind,
       x,
       z,
       woodDelivered: 0,
-      woodNeeded: this.config.limits.hutWoodCost,
+      woodNeeded: wood,
       progress: 0,
+      stoneNeeded: stone,
     }
     nextSiteId += 1
     this.site = site
     return site
+  }
+
+  /** Player-facing hut blueprint placement (spec §2 flow). */
+  placeHutSite(x: number, z: number): BuildSite | null {
+    return this.placeSite('hut', x, z)
   }
 
   get buildSite(): BuildSite | null {
@@ -116,13 +165,15 @@ export class Settlement {
    * Advances the whole settlement by dt seconds. Auto-places a hut
    * blueprint when the tribe outgrew its housing (so the «первые 10
    * минут» scenario runs without building UI), ticks every villager and
-   * applies the effects.
+   * applies the effects. `env` carries the event world (wolves, weather)
+   * the settlement reads but does not own.
    */
-  tick(dt: number): void {
+  tick(dt: number, env: SimEnvironment = CALM_ENVIRONMENT): void {
     this.autoPlaceHutSite()
     this.tickBirths(dt)
+    if (this.mourningFor > 0) this.mourningFor = Math.max(0, this.mourningFor - dt)
 
-    const world = this.worldView()
+    const world = this.worldView(env)
     const applied: SimEffect[] = []
     for (const v of this.villagers) {
       applied.push(...stepVillager(v, world, dt))
@@ -138,6 +189,10 @@ export class Settlement {
       faith: this.faith,
       huts: [...this.huts],
       site: this.site,
+      farms: this.farms.length,
+      workshops: this.workshops,
+      templeBuilt: this.templeBuilt,
+      graves: this.graves.length,
     }
   }
 
@@ -162,7 +217,7 @@ export class Settlement {
         if (!site || site.id !== e.siteId) break
         site.progress = Math.min(1, site.progress + e.seconds / this.config.work.buildSeconds)
         if (site.progress >= 1) {
-          this.huts.push({ x: site.x, z: site.z })
+          this.completeSite(site)
           this.site = null
         }
         break
@@ -170,24 +225,126 @@ export class Settlement {
       case 'faith':
         this.faith += e.amount
         break
+      case 'farmWork': {
+        // Farms yield through the weather multiplier (rain boosts, drought wilts).
+        this.resources.food += this.config.era.farmFoodPerSecond * e.seconds * this.farmYield
+        break
+      }
+      case 'die':
+        this.buryVillager(e.villagerId, e.cause)
+        break
       case 'gather':
         // Carrying only — the stockpile grows on delivery.
         break
     }
   }
 
+  /** Farm yield multiplier for the current tick (set by the env). */
+  private farmYield = 1
+
+  private completeSite(site: BuildSite): void {
+    switch (site.kind) {
+      case 'hut':
+        this.huts.push({ x: site.x, z: site.z })
+        break
+      case 'farm':
+        this.farms.push({ x: site.x, z: site.z })
+        break
+      case 'workshop':
+        this.workshops += 1
+        break
+      case 'temple':
+        this.templeBuilt = true
+        break
+    }
+  }
+
+  /** Wolf kill: no blessing window — the raid already decided. */
+  killByWolf(villagerId: number): void {
+    this.buryVillager(villagerId, 'wolves')
+  }
+
+  private buryVillager(villagerId: number, cause: DeathCause): void {
+    const idx = this.villagers.findIndex((v) => v.id === villagerId)
+    if (idx < 0) return
+    const v = this.villagers[idx]
+    if (!v) return
+    this.villagers.splice(idx, 1)
+    this.graves.push({ villagerId, name: v.name, cause, x: v.x, z: v.z })
+    // Grief: everyone feels it at once; mourning keeps mood down a day.
+    for (const other of this.villagers) other.mood = Math.max(0, other.mood - this.config.death.griefMoodLoss)
+    this.mourningFor = this.config.death.mourningSeconds
+  }
+
+  /**
+   * Благословение at a tap point: saves a dying villager within the
+   * radius (the window is still open), or lifts the nearest villager's
+   * mood when nobody is dying. Faith is charged by the caller only on
+   * `saved` or a mood lift.
+   */
+  blessAt(x: number, z: number): { saved: boolean; villager: Villager | null } {
+    const radius = this.config.powers.blessingRadius
+    const dying = this.villagers
+      .filter((v) => isDying(v))
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0]
+    if (dying && Math.hypot(dying.x - x, dying.z - z) <= radius) {
+      dying.dyingTimer = null
+      dying.deathCause = null
+      dying.starvingFor = 0
+      dying.hunger = Math.max(dying.hunger, this.config.death.blessingHungerRestore)
+      dying.mood = Math.min(100, dying.mood + 15)
+      return { saved: true, villager: dying }
+    }
+    const nearest = this.nearestVillager(x, z, radius)
+    if (nearest) {
+      nearest.mood = Math.min(100, nearest.mood + 10)
+      return { saved: false, villager: nearest }
+    }
+    return { saved: false, villager: null }
+  }
+
+  /** Вдохновение: every villager's mood lifts (cap 100). */
+  inspire(): void {
+    for (const v of this.villagers) v.mood = Math.min(100, v.mood + this.config.powers.inspireMoodBoost)
+  }
+
+  /** Spends faith from the god pool; false when the pool is short. */
+  spendFaith(amount: number): boolean {
+    if (this.faith < amount) return false
+    this.faith -= amount
+    return true
+  }
+
+  private nearestVillager(x: number, z: number, radius: number): Villager | null {
+    let best: Villager | null = null
+    let bestD = radius
+    for (const v of this.villagers) {
+      const d = Math.hypot(v.x - x, v.z - z)
+      if (d <= bestD) {
+        best = v
+        bestD = d
+      }
+    }
+    return best
+  }
+
   /** A new hut blueprint whenever the tribe has outgrown its housing. */
   private autoPlaceHutSite(): void {
     if (this.site) return
     if (this.villagers.length < this.housingCapacity) return
-    if (this.villagers.length >= this.config.limits.maxVillagers) return
+    if (this.villagers.length >= this.currentPopCap()) return
     const anchor = this.huts.at(-1) ?? this.stockpile
     this.placeHutSite(anchor.x + 4 + this.rng() * 2, anchor.z + this.rng() * 3)
   }
 
+  /** Era population cap clamped by the absolute rendering limit. */
+  currentPopCap(): number {
+    return Math.min(popCap(this.epoch, this.config), this.config.limits.maxVillagers)
+  }
+
   private tickBirths(dt: number): void {
     const b = this.config.birth
-    if (this.villagers.length >= Math.min(b.hutCapacity * this.huts.length, this.config.limits.maxVillagers)) return
+    if (this.villagers.length >= Math.min(b.hutCapacity * this.huts.length, this.currentPopCap())) return
     if (this.resources.food < b.foodThreshold) {
       // Food short: pause the timer rather than banking progress.
       this.birthTimer = Math.min(this.birthTimer, b.intervalSeconds)
@@ -202,7 +359,8 @@ export class Settlement {
   }
 
   /** The WorldView the villager FSM reads. */
-  private worldView(): WorldView {
+  private worldView(env: SimEnvironment): WorldView {
+    this.farmYield = env.farmYieldMultiplier
     return {
       config: this.config,
       stockpile: this.stockpile,
@@ -211,6 +369,30 @@ export class Settlement {
       buildSite: (): BuildSite | null => this.site,
       idol: (): Point | null => this.huts[0] ?? null,
       rng: this.rng,
+      era: (): number => this.epoch,
+      wolvesActive: (): boolean => env.wolvesActive,
+      shelter: (x: number, z: number): Point | null => this.nearestShelter(x, z),
+      farmSpot: (): (Point & { id: number }) | null => this.underworkedFarm(),
+      farmYieldMultiplier: (): number => env.farmYieldMultiplier,
+      mourning: (): boolean => this.mourningFor > 0,
     }
+  }
+
+  private nearestShelter(x: number, z: number): Point | null {
+    return this.huts.reduce<Point | null>((best, h) => {
+      if (!best) return h
+      return Math.hypot(h.x - x, h.z - z) < Math.hypot(best.x - x, best.z - z) ? h : best
+    }, null)
+  }
+
+  /** First farm below its worker capacity (FSM task affinity). */
+  private underworkedFarm(): (Point & { id: number }) | null {
+    for (let i = 0; i < this.farms.length; i += 1) {
+      const f = this.farms[i]
+      if (!f) continue
+      const workers = this.villagers.filter((v) => v.task?.kind === 'farm' && v.task.siteId === i).length
+      if (workers < this.config.era.farmWorkerSlots) return { ...f, id: i }
+    }
+    return null
   }
 }

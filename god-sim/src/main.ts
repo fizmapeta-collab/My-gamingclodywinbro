@@ -123,6 +123,15 @@ function boot(): void {
   // Start screen: offer continue only with a valid save.
   ui.showStart(saveManager.hasSave())
 
+  // QA handle (?debug): inspect live scene/state from the console/tests.
+  if (window.location.search.includes('debug')) {
+    ;(window as unknown as Record<string, unknown>)['__god'] = {
+      scene,
+      state: (): GameState => state,
+      orbit: (): OrbitState => orbit,
+    }
+  }
+
   let last = performance.now()
   function frame(now: number): void {
     const dt = Math.min(0.1, (now - last) / 1000)

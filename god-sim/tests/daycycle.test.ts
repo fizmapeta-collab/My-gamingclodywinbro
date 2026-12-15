@@ -19,6 +19,23 @@ describe('day/night cycle', () => {
     expect(noon.skyColor & 0xff).toBeGreaterThan(noon.skyColor >> 16)
   })
 
+  // Owner fix (15.12): night was too dark — silhouettes and HUD vanished.
+  // The floors below are the readability contract of the new palette.
+  it('keeps the night readable: ambient, hemisphere and moon floors', () => {
+    const midnight = lightingAt(0.75)
+    expect(midnight.ambientIntensity).toBeGreaterThanOrEqual(0.7)
+    expect(midnight.hemisphereIntensity).toBeGreaterThanOrEqual(0.5)
+    expect(midnight.moonIntensity).toBeGreaterThanOrEqual(0.4)
+    // The ambient color must stay light enough to read against: luma floor.
+    const luma =
+      ((midnight.ambientColor >> 16) & 0xff) * 0.299 +
+      ((midnight.ambientColor >> 8) & 0xff) * 0.587 +
+      (midnight.ambientColor & 0xff) * 0.114
+    expect(luma).toBeGreaterThan(80)
+    // The night sky keeps silhouettes visible: not near-black.
+    expect(((midnight.skyColor >> 16) & 0xff) + ((midnight.skyColor >> 8) & 0xff)).toBeGreaterThan(70)
+  })
+
   it('dawn is warmer than noon', () => {
     const dawn = lightingAt(0)
     const noon = lightingAt(0.25)

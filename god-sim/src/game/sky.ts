@@ -20,16 +20,26 @@ export interface SkyLighting {
   sunColor: number
   ambientColor: number
   ambientIntensity: number
+  /** Hemisphere (sky/ground bounce) light intensity — never below the floor. */
+  hemisphereIntensity: number
+  /** Moonlight: a cool directional light that takes over after sundown. */
+  moonIntensity: number
+  moonColor: number
   skyColor: number
   fogColor: number
 }
 
-const NIGHT_SKY = 0x0a0e2a
+// Night readability (owner fix, 15.12): the old palette bottomed out at
+// 0x0a0e2a sky / 0.35 ambient — the island and HUD silhouettes vanished.
+// The night keeps a deep blue but stays readable: silhouettes against the
+// sky, HUD text and the wolves all survive.
+const NIGHT_SKY = 0x2c3a66
 const DAY_SKY = 0x8fb8d8
 const DAWN_SKY = 0xe8a06a
-const NIGHT_SUN = 0x8899cc
+const NIGHT_SUN = 0x8f9fd8
+const MOON_COLOR = 0xbfd0ff
 const NOON_SUN = 0xfff4e0
-const NIGHT_AMBIENT = 0x1a2040
+const NIGHT_AMBIENT = 0x55638f
 const DAY_AMBIENT = 0x88a0c0
 
 /** Lerp two sRGB hex colors in linear RGB space (per channel). */
@@ -71,7 +81,13 @@ export function lightingAt(phase: number): SkyLighting {
     sunIntensity: 0.12 + 1.25 * Math.max(0, elevation),
     sunColor,
     ambientColor: lerpColor(NIGHT_AMBIENT, DAY_AMBIENT, daylight),
-    ambientIntensity: 0.35 + 0.45 * daylight,
+    // Night floor raised 0.35 → 0.8: ambient alone keeps silhouettes readable.
+    ambientIntensity: 0.8 + 0.25 * daylight,
+    // Hemisphere bounce: 0.55 at night → 0.75 in daylight.
+    hemisphereIntensity: 0.55 + 0.2 * daylight,
+    // Moonlight takes over where the sun fades; ~0.5 keeps night scenes lit.
+    moonIntensity: 0.5 * Math.max(0, -elevation) + 0.08,
+    moonColor: MOON_COLOR,
     skyColor: skyWarm,
     fogColor: skyWarm,
   }

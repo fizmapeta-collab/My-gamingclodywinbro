@@ -65,6 +65,8 @@ export class GodScene {
   private readonly objectsGroup = new THREE.Group()
   private readonly sun: THREE.DirectionalLight
   private readonly ambient: THREE.AmbientLight
+  private readonly hemisphere: THREE.HemisphereLight
+  private readonly moon: THREE.DirectionalLight
   private readonly raycaster = new THREE.Raycaster()
   private readonly treeGeometry = new THREE.ConeGeometry(0.55, 1.4, 6)
   private readonly trunkGeometry = new THREE.CylinderGeometry(0.12, 0.16, 0.8, 5)
@@ -149,6 +151,13 @@ export class GodScene {
     this.scene.add(this.sun)
     this.ambient = new THREE.AmbientLight(0x88a0c0, 0.6)
     this.scene.add(this.ambient)
+    // Night readability (owner fix): sky/ground bounce keeps forms lit after
+    // sundown, and a dedicated cool moon directional takes over from the sun.
+    this.hemisphere = new THREE.HemisphereLight(0x9db4e8, 0x5a4a38, 0.6)
+    this.scene.add(this.hemisphere)
+    this.moon = new THREE.DirectionalLight(0xbfd0ff, 0)
+    this.moon.castShadow = false
+    this.scene.add(this.moon)
     this.landGroup.add(this.objectsGroup)
 
     this.composer = createSceneComposer(this.renderer, this.scene, this.camera, profile)
@@ -284,6 +293,11 @@ export class GodScene {
     this.sun.color.setHex(light.sunColor)
     this.ambient.color.setHex(light.ambientColor)
     this.ambient.intensity = light.ambientIntensity
+    this.hemisphere.intensity = light.hemisphereIntensity
+    // The moon rides opposite the sun and never casts shadows (one shadow
+    // map per frame is the budget on mobile).
+    this.moon.position.set(-this.sun.position.x, Math.abs(this.sun.position.y) + 10, -this.sun.position.z)
+    this.moon.intensity = light.moonIntensity
     if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.setHex(light.fogColor)
     if (this.scene.background instanceof THREE.Color) this.scene.background.setHex(light.skyColor)
     const daylight = Math.max(0, Math.min(1, light.elevation))

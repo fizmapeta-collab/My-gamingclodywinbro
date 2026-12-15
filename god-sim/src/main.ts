@@ -48,6 +48,8 @@ const AUTOSAVE_SECONDS = 30
 const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 75 }
 /** Rain cast lasts as long as a storm would. */
 const RAIN_DURATION_SECONDS = 40
+/** Радиус тапа по жителю (мировые единицы) — карточка открывается рядом. */
+const VILLAGER_TAP_RADIUS = 2
 /** QA capture aid (?speed=N): scales simulation time for evidence
  * screenshots in the software-rendered harness (rAF there runs ~1 fps,
  * which strangled the stage-3 night capture). Does not touch content. */
@@ -315,6 +317,15 @@ function boot(): void {
         tool = 'camera'
         ui.setActiveTool(tool)
         return
+      }
+      // Тап по жителю (инструмент «камера») — карточка: имя, возраст,
+      // роль, уровень, настроение; мастер — золотая рамка.
+      if (tool === 'camera' && point) {
+        const card = scene.settlement.cardAt(point.x, point.z, VILLAGER_TAP_RADIUS)
+        ui.showVillagerCard(card)
+        if (card) return
+      } else {
+        ui.showVillagerCard(null)
       }
       const picked = scene.selectAt(x, y)
       if (picked !== null) ui.toast(`Выбрано: ${picked}`)

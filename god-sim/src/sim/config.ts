@@ -116,6 +116,27 @@ export interface EventsConfig {
   wandererCooldownSeconds: number
 }
 
+/** Развитие каждого жителя (правка владельца 15.12): взросление. */
+export interface GrowthConfig {
+  /** Игровых дней детства до взрослой работы (день = 120с). */
+  childDays: number
+  /** За сколько игровых дней до lifespan наступает старость. */
+  elderYears: number
+  /** Масштаб модели новорождённого (взрослый = 1). */
+  childStartScale: number
+}
+
+/** Уровни мастерства (правка владельца 15.12): опыт от работы. */
+export interface SkillsConfig {
+  /** Пороги опыта: новичок → умелец → мастер (на ветку). */
+  skilledXp: number
+  masterXp: number
+  /** Множитель скорости работы по уровням (1 = база). */
+  speedPerLevel: readonly [number, number, number]
+  /** Бонус носимости по уровням, единиц груза. */
+  carryPerLevel: readonly [number, number, number]
+}
+
 /** Силы бога §3 (правка владельца): цена в вере, недостаток блокирует. */
 export interface PowersConfig {
   inspireCost: number
@@ -165,6 +186,8 @@ export interface SimConfig {
   events: EventsConfig
   powers: PowersConfig
   era: EraConfig
+  growth: GrowthConfig
+  skills: SkillsConfig
 }
 
 export const SIM_CONFIG: SimConfig = {
@@ -270,5 +293,23 @@ export const SIM_CONFIG: SimConfig = {
      * beat gathering only when several slots work. */
     farmFoodPerSecond: 0.8,
     farmWorkerSlots: 2,
+  },
+  growth: {
+    /** Ребёнок растёт 2 игровых дня (~4 минуты) — заметно игроку и
+     * не душит экономику эпохи 1 (кап 8). */
+    childDays: 2,
+    /** Старость за 2 дня до смерти от старости (lifespan 900с ≈ 7.5 дня). */
+    elderYears: 2,
+    /** Новорождённый — в полроста взрослого. */
+    childStartScale: 0.55,
+  },
+  skills: {
+    /** Опыт в единицах работы: доставка = 1 груз, секунды стройки/фермы/молитвы = 1. */
+    skilledXp: 30,
+    masterXp: 90,
+    /** Новичок ×1, умелец ×1.25, мастер ×1.5 — к скорости работы. */
+    speedPerLevel: [1, 1.25, 1.5],
+    /** Бонус носимости: +0/+1/+2 единицы груза за рейс. */
+    carryPerLevel: [0, 1, 2],
   },
 }

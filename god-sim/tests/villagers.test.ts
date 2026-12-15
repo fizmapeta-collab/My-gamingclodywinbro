@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SIM_CONFIG } from '../src/sim/config'
+import { DAY_LENGTH_SECONDS } from '../src/sim/growth'
 import { Settlement } from '../src/sim/settlement'
 import { createVillager, stepVillager, villagerAction, type WorldView } from '../src/sim/villager'
 
@@ -49,6 +50,9 @@ describe('work cycle (простой → идти → работать → не�
     }
     let deliveredFood = 0
     const v = createVillager(1, 'Айна', 0, 0, 0)
+    // Взрослый работник: поселенцы и странники приходят взрослыми,
+    // дети работу не получают (развитие жителей, правка 15.12).
+    v.age = SIM_CONFIG.growth.childDays * DAY_LENGTH_SECONDS
     for (let i = 0; i < 100; i += 1) {
       effects.push(...stepVillager(v, world, DT))
       if (effects.some((e) => e.type === 'deliver')) break

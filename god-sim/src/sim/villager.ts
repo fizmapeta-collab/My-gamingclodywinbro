@@ -7,6 +7,9 @@
  * adapters on top (villagerRenderer.ts).
  */
 import type { SimConfig } from './config'
+import { lifeStage } from './growth'
+import type { SkillBranch } from './skills'
+import { carryBonus, villagerLevel, workSpeedMultiplier } from './skills'
 
 export type ResourceKind = 'wood' | 'stone' | 'food'
 
@@ -61,6 +64,8 @@ export interface Villager {
   dyingTimer: number | null
   /** Set when the dying window opens; the grave/toast read it. */
   deathCause: DeathCause | null
+  /** Опыт по веткам мастерства; заполняется лениво первой работой. */
+  xp: Record<SkillBranch, number> | undefined
 }
 
 export interface Point {
@@ -127,6 +132,16 @@ export type SimEffect =
 
 const ARRIVE_EPS = 0.3
 
+/** Скорость работы с бонусом уровня мастерства (быстрее у мастеров). */
+function workSeconds(v: Villager, baseSeconds: number, config: SimConfig): number {
+  return baseSeconds / workSpeedMultiplier(villagerLevel(v, config), config)
+}
+
+/** Носимость с бонусом уровня мастерства (мастера носят больше). */
+function carryCapacity(v: Villager, config: SimConfig): number {
+  return config.work.carryAmount + carryBonus(villagerLevel(v, config), config)
+}
+
 export function createVillager(id: number, name: string, x: number, z: number, animSlot: number): Villager {
   return {
     id,
@@ -146,6 +161,7 @@ export function createVillager(id: number, name: string, x: number, z: number, a
     starvingFor: 0,
     dyingTimer: null,
     deathCause: null,
+    xp: undefined,
   }
 }
 
@@ -360,14 +376,15 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
         tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) {
           t.phase = 'gathering'
-          v.timer = config.work.gatherSeconds
+          v.timer = workSeconds(v, config.work.gatherSeconds, config)
         }
       } else if (t.phase === 'gathering') {
         tickNeeds(v, 'work', config, dt, mourning)
         v.timer -= dt
         if (v.timer <= 0) {
-          v.cargo = { kind: t.resource, amount: config.work.carryAmount }
-          effects.push({ type: 'gather', resource: t.resource, amount: config.work.carryAmount })
+          const amount = carryCapacity(v, config)
+          v.cargo = { kind: t.resource, amount }
+          effects.push({ type: 'gather', resource: t.resource, amount })
           t.phase = 'toStock'
           walkTo(v, world.stockpile)
         }
@@ -390,7 +407,7 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
       if (t.phase === 'toStock') {
         tickNeeds(v, 'walk', config, dt, mourning)
         if (stepWalk(v, config.work.walkSpeed, dt)) {
-          const take = Math.min(config.work.carryAmount, world.stock('wood'))
+          const take = Math.min(carryCapacity(v, config), world.stock('wood'))
           if (take <= 0) {
             // Stockpile ran dry mid-task: go gather wood instead.
             v.task = { kind: 'gather', resource: 'wood', phase: 'toSpot' }
@@ -432,7 +449,7 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
         break
       }
       tickNeeds(v, 'work', config, dt, mourning)
-      effects.push({ type: 'build', siteId: t.siteId, seconds: dt })
+      effects.push({ type: 'build', siteId: t.siteId, seconds: dt * workSpeedMultiplier(villagerLevel(v, config), config) })
       if (site.progress >= 1) startPrayer(v, world)
       break
     }
@@ -457,7 +474,7 @@ export function stepVillager(v: Villager, world: WorldView, dt: number): SimEffe
           v.timer = 0
           break
         }
-        effects.push({ type: 'farmWork', siteId: t.siteId, seconds: dt })
+        effects.push({ type: 'farmWork', siteId: t.siteId, seconds: dt * workSpeedMultiplier(villagerLevel(v, config), config) })
       }
       break
     }
@@ -510,6 +527,17 @@ function startDying(v: Villager, cause: DeathCause, config: SimConfig): void {
 /** Picks the next task from what the world offers (priority order). */
 function assignTask(v: Villager, world: WorldView): void {
   const config = world.config
+  // Дети не работают: растут и играют у поселения до взрослой работы.
+  if (lifeStage(v.age, world.era?.() ?? 1, config) === 'child') {
+    v.task = null
+    const angle = world.rng() * Math.PI * 2
+    walkTo(v, {
+      x: world.stockpile.x + Math.cos(angle) * 3,
+      z: world.stockpile.z + Math.sin(angle) * 3,
+    })
+    v.timer = 1 + world.rng() * 2
+    return
+  }
   // Farms beat gathering: better food per second while they yield.
   const farm = world.farmSpot?.()
   if (farm) {

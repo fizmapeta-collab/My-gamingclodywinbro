@@ -11,7 +11,7 @@ import { cappedDpr, selectPerfProfile, type PerfProfile } from '../engine/perfPr
 import type { AssetBundle } from './assetRegistry'
 import { applySplatMapping } from './terrainSplat'
 import { waterFromTerrain, type WaterSurface } from './water'
-import { createClouds, createSkyDome, ParticlePool, type CloudLayer, type SkyDome } from './atmosphere'
+import { createClouds, createSkyDome, makeGlowTexture, ParticlePool, type CloudLayer, type SkyDome } from './atmosphere'
 import { createCampfire, type Campfire } from './campfire'
 import {
   SEA_LEVEL,
@@ -518,7 +518,7 @@ export class GodScene {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     const points = new THREE.Points(
       geo,
-      new THREE.PointsMaterial({ color: 0xfff2c0, size: 0.35, transparent: true, opacity: 0.95, depthWrite: false }),
+      new THREE.PointsMaterial({ color: 0xfff2c0, size: 0.35, map: makeGlowTexture(), transparent: true, opacity: 0.95, depthWrite: false }),
     )
     this.fxGroup.add(points)
     this.spirits.push({ points, life: 0 })

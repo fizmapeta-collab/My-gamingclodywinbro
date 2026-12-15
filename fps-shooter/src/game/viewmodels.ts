@@ -109,7 +109,7 @@ function buildPistol(ramp: THREE.DataTexture, skin?: SkinDef): ViewModelBuild {
 
   const group = new THREE.Group()
   group.add(body)
-  return { group, muzzle, clips: [], hipPos: [0.2, -0.18, -0.42], aimPos: [0, -0.07, -0.34] }
+  return { group, muzzle, clips: [], hipPos: [0.18, -0.14, -0.34], aimPos: [0, -0.05, -0.28] }
 }
 
 function buildSniper(ramp: THREE.DataTexture, skin?: SkinDef): ViewModelBuild {
@@ -173,9 +173,11 @@ function buildKnife(ramp: THREE.DataTexture, skin?: SkinDef): ViewModelBuild {
 }
 
 function restPose(): PoseKeyframe[] {
+  // A 1 s hold at the base pose — long enough that crossfade warp math
+  // (even if re-enabled) never stretches it across a one-shot.
   return [
     { t: 0, pos: [0, 0, 0], rot: [0, 0, 0] },
-    { t: 0.01, pos: [0, 0, 0], rot: [0, 0, 0] },
+    { t: 1, pos: [0, 0, 0], rot: [0, 0, 0] },
   ]
 }
 
@@ -293,6 +295,11 @@ export function createViewModel(id: WeaponId, ramp: THREE.DataTexture, skin?: Sk
   const build = BUILDERS[id](ramp, skin)
   build.group.name = `viewmodel-${id}`
   build.group.position.set(...build.hipPos)
+  // Compensate the wide 75° FOV: unscaled, a half-meter weapon at 0.5 m
+  // fills the frame. The inward yaw shows the flank of the gun instead of
+  // the end-on tail, so the silhouette reads.
+  build.group.scale.setScalar(0.6)
+  build.group.rotation.y = 0.3
   const clips = buildClips(id, build)
   const mixer = new THREE.AnimationMixer(build.group)
   const clipMap: Record<AnimationStateName, string> = {

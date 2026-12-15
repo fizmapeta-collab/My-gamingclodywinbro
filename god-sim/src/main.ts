@@ -51,7 +51,7 @@ function boot(): void {
       scene.resetWorld()
       state = createInitialState()
       ui.showPause(false)
-      ui.showStart(false)
+      ui.hideStart()
       paused = false
     },
     onResume(): void {

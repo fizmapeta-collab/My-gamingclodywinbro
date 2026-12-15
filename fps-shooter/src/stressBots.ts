@@ -5,7 +5,8 @@
  * browser: after `?t=<seconds>` (default 15) the page exposes
  * `window.__fps = { avg, min, frames, seconds }` and prints it into
  * #fps-report. Software raster in CI is fine — absolute numbers are low
- * by design; the gate is ≥ 20 avg fps.
+ * by design; the profile is the same cheap one the god-sim stress page
+ * uses (DPR 1, no SSAO/bloom/shadows).
  *
  * Bots live here (the game's own bot list is created by the game page):
  * a page-side bot list ticked by this loop is exactly what the perf

@@ -8,6 +8,7 @@ import type { GameState } from './gameState'
 import type { ToolId } from './touchControls'
 import { GOD_POWERS, type GodPowerId } from '../sim/powers'
 import type { SimConfig } from '../sim/config'
+import startIconUrl from '../assets/generated/game-icon.png?url'
 
 export type PlacementKind = 'farm' | 'workshop' | 'temple'
 
@@ -98,10 +99,11 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: Sim
   }
 
   // God powers row: costs ride in the title, the button casts directly.
+  // Icons come from the generated icon set (power-icon-1..5.png).
   const powersBar = el('div', 'toolbar powers')
   for (const power of GOD_POWERS) {
     const cost = config ? power.cost(config) : 0
-    const btn = el('button', 'tool-btn power-btn', power.label)
+    const btn = el('button', `tool-btn power-btn power-${power.id}`, power.label)
     btn.type = 'button'
     btn.title = `Вера: ${cost}`
     btn.addEventListener('click', () => callbacks.onPower(power.id))
@@ -146,10 +148,14 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: Sim
   pauseBox.append(resumeBtn, saveBtn, newWorldBtn, soundBtn)
   pauseOverlay.append(pauseBox)
 
-  // Start screen.
+  // Start screen: the game icon crowns the «божественная книга» title.
   const startOverlay = el('div', 'overlay')
   const startBox = el('div', 'panel start')
-  startBox.append(el('h1', undefined, 'Колыбель'), el('p', 'subtitle', 'Симулятор бога: создай цивилизацию с нуля'))
+  const startIcon = document.createElement('img')
+  startIcon.className = 'start-icon'
+  startIcon.src = startIconUrl
+  startIcon.alt = 'Колыбель'
+  startBox.append(startIcon, el('h1', undefined, 'Колыбель'), el('p', 'subtitle', 'Симулятор бога: создай цивилизацию с нуля'))
   const startNewBtn = el('button', 'menu-btn', '🌍 Новый мир')
   const continueBtn = el('button', 'menu-btn', '▶ Продолжить')
   startNewBtn.addEventListener('click', () => callbacks.onNewWorld())
@@ -183,7 +189,11 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: Sim
   const introSubtitle = el('div', 'intro-subtitle hidden')
   const introDarkness = el('div', 'intro-darkness hidden')
 
-  root.append(introDarkness, hud, pauseBtn, toolbar, powersBar, buildBar, introSubtitle, toastEl, pauseOverlay, startOverlay, finaleOverlay, errorOverlay)
+  // Vignette overlay: part of the color grading (§4а).
+  const vignette = el('div', undefined)
+  vignette.id = 'vignette'
+
+  root.append(introDarkness, vignette, hud, pauseBtn, toolbar, powersBar, buildBar, introSubtitle, toastEl, pauseOverlay, startOverlay, finaleOverlay, errorOverlay)
 
   return {
     updateHud(state: GameState): void {

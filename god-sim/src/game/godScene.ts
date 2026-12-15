@@ -8,6 +8,11 @@ import * as THREE from 'three'
 import { applySkyFog, createRampTexture, createToonMaterial } from '../engine/celShading'
 import { createSceneComposer, type SceneComposer } from '../engine/postprocessing'
 import { cappedDpr, selectPerfProfile, type PerfProfile } from '../engine/perfProfile'
+import type { AssetBundle } from './assetRegistry'
+import { applySplatMapping } from './terrainSplat'
+import { waterFromTerrain, type WaterSurface } from './water'
+import { createClouds, createSkyDome, ParticlePool, type CloudLayer, type SkyDome } from './atmosphere'
+import { createCampfire, type Campfire } from './campfire'
 import {
   SEA_LEVEL,
   WORLD_SIZE,
@@ -78,6 +83,17 @@ export class GodScene {
   private readonly landGroup = new THREE.Group()
   /** Graves, wolves, fires, bolts and spirits live here, not in saves. */
   private readonly fxGroup = new THREE.Group()
+  /** Atmosphere systems (filled on attachAssets). */
+  private skyDome: SkyDome | null = null
+  private clouds: CloudLayer | null = null
+  private particles: ParticlePool | null = null
+  private waterSurface: WaterSurface | null = null
+  private campfire: Campfire | null = null
+  private elapsed = 0
+  /** GLB templates for trees/stones (fallback cones until assets attach). */
+  private assets: AssetBundle | null = null
+  private readonly grassGroup = new THREE.Group()
+  private weather: Weather = 'clear'
   private graveCount = -1
   private readonly graveMeshes: THREE.Object3D[] = []
   private readonly wolfMeshes = new Map<number, THREE.Group>()
@@ -87,7 +103,6 @@ export class GodScene {
   private bolt: THREE.Mesh | null = null
   private boltLife = 0
   private readonly spirits: Array<{ points: THREE.Points; life: number }> = []
-  private weather: Weather = 'clear'
 
   constructor(canvas: HTMLCanvasElement, profileOverride?: PerfProfile) {
     // QA flags (?noantialias, ?noshadows) match the ?nossao/?nobloom
@@ -177,6 +192,82 @@ export class GodScene {
     this.camera.lookAt(0, 0, 0)
   }
 
+  /**
+   * Part 4 (spec §4): attaches the loaded asset bundle — splat terrain,
+   * shader water, sky dome, clouds, particle pool, the living campfire and
+   * GLB factories for nature and buildings. Sync; main awaits loadAssets.
+   */
+  attachAssets(bundle: AssetBundle): void {
+    this.assets = bundle
+
+    // Terrain: 4-layer splat (sand/grass/rock/snow by height + slope).
+    if (this.terrainMesh.material instanceof THREE.Material) {
+      applySplatMapping(this.terrainMesh.material as THREE.Material & { onBeforeCompile: THREE.Material['onBeforeCompile'] }, bundle.splat)
+    }
+
+    // Water: replace the Phong placeholder with the shader surface.
+    this.scene.remove(this.waterMesh)
+    this.waterSurface = waterFromTerrain(WORLD_SIZE, SEA_LEVEL, this.terrain.heights, this.terrain.size)
+    this.scene.add(this.waterSurface.mesh)
+
+    // Atmosphere: gradient sky above the fog, drifting clouds, particles.
+    this.skyDome = createSkyDome(300)
+    this.scene.add(this.skyDome.mesh)
+    this.clouds = createClouds(WORLD_SIZE)
+    this.scene.add(this.clouds.group)
+    this.particles = new ParticlePool((x, z) => heightAtWorld(this.terrain, x, z))
+    this.scene.add(this.particles.group)
+
+    // The living campfire at the village heart (owner fix: not a primitive).
+    const base = bundle.models.get('props/campfire-base.glb')
+    const logs = bundle.models.get('props/campfire-logs.glb')
+    if (base) {
+      this.campfire = createCampfire(base, logs ?? null)
+      this.campfire.group.position.set(4, heightAtWorld(this.terrain, 4, 4), 4)
+      this.fxGroup.add(this.campfire.group)
+    }
+
+    // Grass clumps: scattered deterministically over the grass band —
+    // greenery without touching the sim-driven objectsGroup.
+    const grassKeys = ['nature/Grass_1_A.glb', 'nature/Grass_1_C.glb', 'nature/Grass_2_B.glb', 'nature/Bush_1_A.glb', 'nature/Bush_2_C.glb']
+    let seed = 424242
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647
+      return seed / 2147483647
+    }
+    let placed = 0
+    for (let i = 0; i < 500 && placed < 240; i += 1) {
+      const x = (rand() - 0.5) * WORLD_SIZE * 0.8
+      const z = (rand() - 0.5) * WORLD_SIZE * 0.8
+      const y = heightAtWorld(this.terrain, x, z)
+      if (y < 0.6 || y > 6.0) continue
+      const clump = this.fromTemplate(grassKeys[placed % grassKeys.length] ?? grassKeys[0]!, 0.45 + rand() * 0.25, 'Трава')
+      if (!clump) break
+      clump.position.set(x, y, z)
+      clump.rotation.y = rand() * Math.PI * 2
+      this.grassGroup.add(clump)
+      placed += 1
+    }
+    this.landGroup.add(this.grassGroup)
+
+    this.syncObjects()
+  }
+
+  /** Sparks at a lightning strike point (called with the bolt). */
+  emitSparks(x: number, z: number): void {
+    this.particles?.emit('sparks', x, heightAtWorld(this.terrain, x, z) + 1, z, 40, 1.2, 1.4)
+  }
+
+  /** Golden rising motes where a blessing lands. */
+  emitBlessing(x: number, z: number): void {
+    this.particles?.emit('blessing', x, heightAtWorld(this.terrain, x, z) + 0.4, z, 50, 0.8, 2.2)
+  }
+
+  /** Smoke burst when a tree catches fire. */
+  emitTreeFire(x: number, z: number): void {
+    this.particles?.emit('smoke', x, heightAtWorld(this.terrain, x, z) + 1.5, z, 20, 0.8, 3)
+  }
+
   resize(width: number, height: number): void {
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
@@ -225,6 +316,7 @@ export class GodScene {
     if (changedHeights > 0) {
       this.refreshTerrainPositions()
       this.terrainMesh.geometry.computeVertexNormals()
+      this.waterSurface?.setHeights(this.terrain.heights, this.terrain.size)
       const drowned = pruneSubmerged(this.objects, this.terrain)
       this.objects = drowned.objects
       pruned = drowned.removed
@@ -306,6 +398,27 @@ export class GodScene {
       water.color.setHex(lerpColor(0x123a66, 0x2a6db5, daylight))
     }
 
+    // Atmosphere (part 4): sky palette, clouds, ambient particles, water.
+    this.elapsed += dt
+    this.skyDome?.setPalette(
+      new THREE.Color(light.skyColor).lerp(new THREE.Color(0x0a1030), 1 - daylight),
+      new THREE.Color(light.fogColor),
+      this.sun.position.clone().normalize(),
+      new THREE.Color(light.sunColor),
+      Math.max(0.12, daylight),
+    )
+    this.clouds?.setDaylight(daylight, this.weather === 'rain' || this.weather === 'storm')
+    this.clouds?.update(dt)
+    this.waterSurface?.setDaylight(new THREE.Color(light.sunColor), daylight)
+    this.waterSurface?.update(this.elapsed)
+    this.campfire?.update(dt, this.elapsed)
+    if (this.particles) {
+      if (daylight > 0.3) this.particles.maintainAmbient('pollen', { x: 0, z: 0 }, WORLD_SIZE * 0.3, 40, dt)
+      if (daylight <= 0.05) this.particles.maintainAmbient('fireflies', { x: 0, z: 0 }, WORLD_SIZE * 0.28, 34, dt)
+      this.particles.setRain(this.weather === 'rain' || this.weather === 'storm')
+      this.particles.update(dt)
+    }
+
     // Weather tint: rain/storm dim the world, drought bakes it warm.
     if (this.weather === 'rain' || this.weather === 'storm') {
       if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.multiplyScalar(0.6)
@@ -349,6 +462,7 @@ export class GodScene {
     generateIsland(this.terrain, seed)
     this.refreshTerrainPositions()
     this.terrainMesh.geometry.computeVertexNormals()
+    this.waterSurface?.setHeights(this.terrain.heights, this.terrain.size)
     this.objects = []
     this.syncObjects()
   }
@@ -357,6 +471,7 @@ export class GodScene {
     this.terrain.heights.set(terrain.heights)
     this.refreshTerrainPositions()
     this.terrainMesh.geometry.computeVertexNormals()
+    this.waterSurface?.setHeights(this.terrain.heights, this.terrain.size)
     this.objects = objects.map((o) => ({ ...o }))
     this.syncObjects()
   }
@@ -481,18 +596,57 @@ export class GodScene {
   }
 
   private makeWolf(): THREE.Group {
+    // Стилизованный волк: тело, шея, голова с мордой, уши, хвост и лапы —
+    // силуэт читается ночью (доказательная сцена «волки ночью»).
     const g = new THREE.Group()
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.4), createToonMaterial(this.ramp, 0x3d3d47))
-    body.position.y = 0.45
+    const fur = createToonMaterial(this.ramp, 0x4a4a58)
+    const furDark = createToonMaterial(this.ramp, 0x36363f)
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 0.42), fur)
+    body.position.y = 0.52
     body.castShadow = true
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.35), createToonMaterial(this.ramp, 0x4a4a55))
-    head.position.set(0.55, 0.62, 0)
-    g.add(body, head)
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.3), fur)
+    neck.position.set(0.5, 0.68, 0)
+    neck.rotation.z = -0.5
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.32), fur)
+    head.position.set(0.68, 0.78, 0)
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.16), furDark)
+    snout.position.set(0.9, 0.72, 0)
+    const earGeo = new THREE.ConeGeometry(0.06, 0.14, 4)
+    const earL = new THREE.Mesh(earGeo, furDark)
+    earL.position.set(0.62, 0.98, 0.1)
+    const earR = new THREE.Mesh(earGeo, furDark)
+    earR.position.set(0.62, 0.98, -0.1)
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.12), fur)
+    tail.position.set(-0.6, 0.62, 0)
+    tail.rotation.z = 0.5
+    const legGeo = new THREE.BoxGeometry(0.1, 0.34, 0.12)
+    const legSpots: Array<[number, number]> = [[0.35, 0.14], [0.35, -0.14], [-0.35, 0.14], [-0.35, -0.14]]
+    for (const [lx, lz] of legSpots) {
+      const leg = new THREE.Mesh(legGeo, furDark)
+      leg.position.set(lx, 0.17, lz)
+      g.add(leg)
+    }
+    g.add(body, neck, head, snout, earL, earR, tail)
     g.userData['label'] = 'Волк'
     return g
   }
 
-  private makeHut(): THREE.Group {
+  /** Model variants rotate per placement so the forest looks alive. */
+  private modelVariant = 0
+
+  /** Clones a GLB template, scaled to `targetHeight` world units. */
+  private fromTemplate(key: string, targetHeight: number, label: string): THREE.Object3D | null {
+    const template = this.assets?.models.get(key)
+    if (!template) return null
+    const clone = template.scene.clone(true)
+    clone.scale.setScalar(targetHeight / template.height)
+    clone.userData['label'] = label
+    return clone
+  }
+
+  private makeHut(): THREE.Object3D {
+    const glb = this.fromTemplate('buildings/building_tent_green.glb', 2.2, 'Хижина')
+    if (glb) return glb
     const g = new THREE.Group()
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 1, 8), createToonMaterial(this.ramp, 0x9a6a3f))
     base.position.y = 0.5
@@ -506,18 +660,39 @@ export class GodScene {
   }
 
   private makeFarm(): THREE.Group {
+    // Ферма: грядка soil + всходы (пшеница/кукуруза) + заборчик (Cozy Farm CC0).
     const g = new THREE.Group()
-    const soil = new THREE.Mesh(new THREE.BoxGeometry(4, 0.15, 3), createToonMaterial(this.ramp, 0x7a5a30))
-    soil.position.y = 0.08
-    soil.receiveShadow = true
+    const soil = this.fromTemplate('farm/soil.glb', 1.2, 'Ферма')
+    if (soil) {
+      soil.position.y = 0
+      g.add(soil)
+      const crop = this.modelVariant % 2 === 0 ? 'farm/wheat.glb' : 'farm/corn.glb'
+      const cropSpots: Array<[number, number]> = [[-1.1, -0.6], [0, -0.6], [1.1, -0.6], [-1.1, 0.5], [0, 0.5], [1.1, 0.5]]
+      for (const [dx, dz] of cropSpots) {
+        const plant = this.fromTemplate(crop, 0.7, 'Ферма')
+        if (plant) plant.position.set(dx, 0.18, dz)
+        if (plant) g.add(plant)
+      }
+      const fence = this.fromTemplate('farm/fence.glb', 0.6, 'Ферма')
+      if (fence) {
+        fence.position.set(0, 0.1, 1.4)
+        g.add(fence)
+      }
+      return g
+    }
+    const soilMesh = new THREE.Mesh(new THREE.BoxGeometry(4, 0.15, 3), createToonMaterial(this.ramp, 0x7a5a30))
+    soilMesh.position.y = 0.08
+    soilMesh.receiveShadow = true
     const sprouts = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.25, 2.4), createToonMaterial(this.ramp, 0x5fa04a))
     sprouts.position.y = 0.25
-    g.add(soil, sprouts)
+    g.add(soilMesh, sprouts)
     g.userData['label'] = 'Ферма'
     return g
   }
 
-  private makeWorkshop(): THREE.Group {
+  private makeWorkshop(): THREE.Object3D {
+    const glb = this.fromTemplate('buildings/building_market_green.glb', 3.2, 'Мастерская')
+    if (glb) return glb
     const g = new THREE.Group()
     const base = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 2), createToonMaterial(this.ramp, 0x8a6a3f))
     base.position.y = 0.7
@@ -530,20 +705,22 @@ export class GodScene {
     return g
   }
 
-  private makeTemple(): THREE.Group {
+  private makeTemple(): THREE.Object3D {
+    // Великий храм: церковь (эпоха 3) + колодец и башня как ансамбль.
     const g = new THREE.Group()
+    const church = this.fromTemplate('buildings/building_church_green.glb', 5.5, 'Великий храм')
+    if (church) g.add(church)
+    const tower = this.fromTemplate('buildings/building_watchtower_green.glb', 3.4, 'Великий храм')
+    if (tower) tower.position.set(-4.2, 0, 2.6)
+    if (tower) g.add(tower)
+    const well = this.fromTemplate('buildings/building_well_green.glb', 1.6, 'Великий храм')
+    if (well) well.position.set(3.8, 0, 2.4)
+    if (well) g.add(well)
+    if (g.children.length > 0) return g
     const base = new THREE.Mesh(new THREE.BoxGeometry(6, 2.4, 4), createToonMaterial(this.ramp, 0xd8cba8))
     base.position.y = 1.2
     base.castShadow = true
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 1.8, 4), createToonMaterial(this.ramp, 0xc8a23c))
-    roof.position.y = 3.3
-    roof.rotation.y = Math.PI / 4
-    for (let i = 0; i < 4; i += 1) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.4, 8), createToonMaterial(this.ramp, 0xe8dfc0))
-      col.position.set(-2.2 + (i % 2) * 4.4, 1.2, -1.4 + Math.floor(i / 2) * 2.8)
-      g.add(col)
-    }
-    g.add(base, roof)
+    g.add(base)
     g.userData['label'] = 'Великий храм'
     return g
   }
@@ -608,7 +785,16 @@ export class GodScene {
     }
   }
 
-  private makeTree(): THREE.Group {
+  private makeTree(): THREE.Object3D {
+    // KayKit Forest Nature: пять вариантов деревьев, вращение по варианту.
+    const keys = ['nature/Tree_1_A.glb', 'nature/Tree_1_B.glb', 'nature/Tree_2_A.glb', 'nature/Tree_3_A.glb', 'nature/Tree_4_A.glb']
+    const key = keys[this.modelVariant % keys.length] ?? 'nature/Tree_1_A.glb'
+    this.modelVariant += 1
+    const glb = this.fromTemplate(key, 2.6, 'Дерево')
+    if (glb) {
+      glb.rotation.y = (this.modelVariant % 4) * Math.PI / 2
+      return glb
+    }
     const g = new THREE.Group()
     const foliage = new THREE.Mesh(this.treeGeometry, createToonMaterial(this.ramp, 0x3f7d3a))
     foliage.position.y = 1.0
@@ -620,7 +806,17 @@ export class GodScene {
     return g
   }
 
-  private makeStone(): THREE.Mesh {
+  private makeStone(): THREE.Object3D {
+    const glb = this.fromTemplate(this.modelVariant % 2 === 0 ? 'nature/Rock_1.glb' : 'nature/Rock_2.glb', 0.9, 'Камень')
+    this.modelVariant += 1
+    if (glb) {
+      glb.traverse((n) => {
+        const mesh = n as THREE.Mesh
+        if (mesh.isMesh) mesh.castShadow = true
+      })
+      glb.userData['label'] = 'Камень'
+      return glb
+    }
     const mesh = new THREE.Mesh(this.stoneGeometry, createToonMaterial(this.ramp, 0x9aa3ab))
     mesh.castShadow = true
     mesh.userData['label'] = 'Камень'

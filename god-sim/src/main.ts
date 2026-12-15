@@ -19,7 +19,7 @@ import { GodTouchController, isBrushTool, type ToolId } from './game/touchContro
 import { createUi } from './game/ui'
 
 const AUTOSAVE_SECONDS = 30
-const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 52 }
+const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 75 }
 
 function boot(): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#scene')

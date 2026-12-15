@@ -76,7 +76,9 @@ export class GodScene {
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400)
 
     this.ramp = createRampTexture()
-    applySkyFog(this.scene)
+    // Fog tuned to the island scale (spans ~64 world units): the game-one
+    // defaults (20/90) washed everything out at orbit distance.
+    applySkyFog(this.scene, 0x8fb8d8, 70, 260)
 
     this.terrain = createTerrainState()
     generateIsland(this.terrain, ISLAND_SEED)

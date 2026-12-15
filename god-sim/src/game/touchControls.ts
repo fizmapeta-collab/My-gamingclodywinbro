@@ -52,10 +52,16 @@ export class GodTouchController {
     return this.pointers.size
   }
 
-  pointerDown(id: number, x: number, y: number): void {
+  pointerDown(id: number, x: number, y: number, tool: ToolId): void {
     this.pointers.set(id, { x, y, startX: x, startY: y, startTime: this.now(), painted: false })
     if (this.pointers.size === 2) {
       this.prevPinchSpan = this.span()
+    }
+    // A brush touch paints a dab immediately — the drag tops it up.
+    if (isBrushTool(tool)) {
+      this.handlers.onPaint(x, y)
+      const p = this.pointers.get(id)
+      if (p) p.painted = true
     }
   }
 

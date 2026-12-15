@@ -107,7 +107,7 @@ function boot(): void {
     } catch {
       // Ignore: pointer capture is an optimization, not a requirement.
     }
-    controller.pointerDown(e.pointerId, e.clientX, e.clientY)
+    controller.pointerDown(e.pointerId, e.clientX, e.clientY, tool)
   })
   canvas.addEventListener('pointermove', (e) => controller.pointerMove(e.pointerId, e.clientX, e.clientY, tool))
   canvas.addEventListener('pointerup', (e) => controller.pointerUp(e.pointerId, tool))

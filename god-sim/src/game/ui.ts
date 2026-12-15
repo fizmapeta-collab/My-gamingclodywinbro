@@ -21,6 +21,7 @@ export interface UiHandles {
   setActiveTool(id: ToolId): void
   showPause(show: boolean): void
   showStart(hasSave: boolean): void
+  hideStart(): void
   toast(text: string): void
   showError(message: string): void
 }
@@ -145,6 +146,9 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks): UiHandles {
     showStart(hasSave: boolean): void {
       continueBtn.disabled = !hasSave
       startOverlay.classList.remove('hidden')
+    },
+    hideStart(): void {
+      startOverlay.classList.add('hidden')
     },
     toast(text: string): void {
       toastEl.textContent = text

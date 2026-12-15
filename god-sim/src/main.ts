@@ -67,7 +67,7 @@ function boot(): void {
         scene.loadWorld(saved.terrain, saved.objects)
         state = saved.state
       }
-      ui.showStart(false)
+      ui.hideStart()
       paused = false
     },
   })

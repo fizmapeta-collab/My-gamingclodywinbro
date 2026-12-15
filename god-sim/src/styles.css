@@ -152,3 +152,17 @@ body {
   padding: 6px 14px;
   font-size: 14px;
 }
+
+/* FPS stress page report (stress.html). */
+#fps-report {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 6px 14px;
+  border-radius: 12px;
+  background: rgba(10, 14, 30, 0.75);
+  color: #ffe8a0;
+  font: 600 14px/1.4 system-ui, sans-serif;
+}

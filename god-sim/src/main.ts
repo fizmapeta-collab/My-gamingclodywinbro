@@ -20,6 +20,10 @@ import { createUi } from './game/ui'
 
 const AUTOSAVE_SECONDS = 30
 const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 75 }
+/** Population displayed in the HUD comes from the settlement, not the bare state. */
+function livePopulation(state: GameState, placed: number): number {
+  return Math.max(state.population, placed)
+}
 
 function boot(): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#scene')
@@ -34,6 +38,8 @@ function boot(): void {
   let tool: ToolId = 'camera'
   let paused = true
   let elapsed = 0
+  /** Villagers tap-placed with the camera tool before births take over. */
+  let firstPlaced = 0
 
   const ui = createUi(uiRoot, {
     onTool(id): void {
@@ -86,6 +92,15 @@ function boot(): void {
       scene.applyOrbit(orbit)
     },
     onTap(x, y): void {
+      // Camera tool with no village yet: the first two taps place people.
+      if (firstPlaced < 2) {
+        const added = scene.placeFirstVillagers(x, y)
+        if (added > 0) {
+          firstPlaced += added
+          ui.toast(firstPlaced < 2 ? 'Житель создан. Поставьте ещё одного.' : 'Двое первых людей живут. Дальше — сами.')
+        }
+        return
+      }
       const picked = scene.selectAt(x, y)
       if (picked !== null) ui.toast(`Выбрано: ${picked}`)
     },
@@ -148,6 +163,7 @@ function boot(): void {
     last = now
     if (!paused) {
       state = tickState(state, dt)
+      scene.updateVillagers(dt)
       elapsed += dt
       if (elapsed >= AUTOSAVE_SECONDS) {
         elapsed = 0
@@ -156,7 +172,7 @@ function boot(): void {
     }
     scene.update(paused ? 0 : dt, state.timeOfDay)
     scene.render()
-    ui.updateHud(state)
+    ui.updateHud({ ...state, population: livePopulation(state, firstPlaced) })
     requestAnimationFrame(frame)
   }
   requestAnimationFrame(frame)

@@ -23,11 +23,25 @@ export function sfxForEvent(_event: SimSoundEvent): string | null {
   return null
 }
 
-type SfxName = 'attack' | 'hit' | 'hurt' | 'reload' | 'weapon-switch' | 'ui'
+type SfxName =
+  | 'attack'
+  | 'hit'
+  | 'hurt'
+  | 'reload'
+  | 'weapon-switch'
+  | 'ui'
+  | 'footstep'
+  | 'headshot'
+  | 'victory'
+  | 'defeat'
+  | 'purchase'
+  | 'case-open'
+  | 'respawn'
 
 /**
- * Procedural-only manager: buffers/music/ambience arrive with the audio
- * stage; Этап-0 keeps the gesture-unlock shell and synthesized SFX.
+ * Procedural manager: gesture-unlock shell, synthesized SFX for the
+ * Этап-3 sound set, and a looped menu theme. Sampled buffers arrive if
+ * a CC0 pack is adopted later.
  */
 export class AudioManager {
   private ctx: AudioContext | null = null
@@ -90,6 +104,77 @@ export class AudioManager {
       case 'ui':
         this.tone(520, 0.06, 'sine', 0.12)
         break
+      case 'footstep':
+        this.tone(70 + Math.random() * 20, 0.07, 'triangle', 0.08)
+        break
+      case 'headshot':
+        this.tone(880, 0.09, 'sine', 0.2)
+        this.tone(1320, 0.12, 'sine', 0.15, 0.06)
+        break
+      case 'victory':
+        this.tone(440, 0.15, 'sine', 0.2)
+        this.tone(554, 0.15, 'sine', 0.2, 0.15)
+        this.tone(659, 0.3, 'sine', 0.22, 0.3)
+        break
+      case 'defeat':
+        this.tone(330, 0.2, 'sine', 0.18)
+        this.tone(262, 0.35, 'sine', 0.18, 0.2)
+        break
+      case 'purchase':
+        this.tone(660, 0.08, 'sine', 0.16)
+        this.tone(880, 0.12, 'sine', 0.16, 0.09)
+        break
+      case 'case-open':
+        this.tone(392, 0.1, 'triangle', 0.16)
+        this.tone(523, 0.1, 'triangle', 0.16, 0.12)
+        this.tone(784, 0.2, 'triangle', 0.2, 0.24)
+        break
+      case 'respawn':
+        this.tone(294, 0.1, 'sine', 0.14)
+        this.tone(440, 0.14, 'sine', 0.14, 0.1)
+        break
+    }
+  }
+
+  // ── Procedural menu music: a slow desert-scale arpeggio loop ──
+
+  private musicTimer: number | null = null
+  private musicStep = 0
+
+  /** Five-note phrase over a droning root; Hz per step. */
+  private static readonly MUSIC_PHRASE = [220, 261.6, 233.1, 174.6, 196] as const
+
+  private scheduleMusicChunk(): void {
+    if (!this.ctx || !this.master) return
+    const t0 = this.ctx.currentTime + 0.1
+    for (let i = 0; i < 4; i += 1) {
+      const freq = AudioManager.MUSIC_PHRASE[this.musicStep % AudioManager.MUSIC_PHRASE.length] ?? 220
+      const t = t0 + i * 0.55
+      const osc = this.ctx.createOscillator()
+      const g = this.ctx.createGain()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(freq, t)
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.exponentialRampToValueAtTime(0.045, t + 0.08)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5)
+      osc.connect(g).connect(this.master)
+      osc.start(t)
+      osc.stop(t + 0.55)
+      this.musicStep += 1
+    }
+  }
+
+  /** Starts (or restarts) the looped menu theme. No-op without an AudioContext. */
+  startMusic(): void {
+    if (!this.ctx || this.musicTimer !== null) return
+    this.scheduleMusicChunk()
+    this.musicTimer = window.setInterval(() => this.scheduleMusicChunk(), 2100)
+  }
+
+  stopMusic(): void {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer)
+      this.musicTimer = null
     }
   }
 

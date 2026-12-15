@@ -641,6 +641,11 @@ export class GodScene {
     const clone = template.scene.clone(true)
     clone.scale.setScalar(targetHeight / template.height)
     clone.userData['label'] = label
+    // GLB templates may carry skinned parts; never frustum-cull those (see
+    // villagerRenderer — culling a bound-mid-frame SkinnedMesh crashes).
+    clone.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
+    })
     return clone
   }
 

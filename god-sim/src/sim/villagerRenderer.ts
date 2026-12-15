@@ -132,6 +132,12 @@ export class VillagerRenderer {
     if (!template || !this.bundle) throw new Error('VillagerRenderer: attach() must run before sync()')
     const root = skeletonClone(template.scene) as THREE.Group
     root.scale.setScalar(VILLAGER_HEIGHT / template.height)
+    // Skinned meshes must not be frustum-culled: their bounding sphere does
+    // not follow the bones, and culling recomputes it through bone transforms
+    // that can be mid-bind during the first frames (renderer crash).
+    root.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
+    })
     const mixer = new THREE.AnimationMixer(root)
     const actions = new Map<VillagerActionName, THREE.AnimationAction>()
     for (const [action, clips] of this.clipsByAction) {

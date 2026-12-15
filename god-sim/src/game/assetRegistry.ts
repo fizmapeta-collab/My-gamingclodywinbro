@@ -191,18 +191,6 @@ export interface AssetBundle {
   audio: Map<string, ArrayBuffer>
 }
 
-function cloneLoaded(gltfScene: THREE.Object3D): THREE.Object3D {
-  const copy = gltfScene.clone(true)
-  copy.traverse((node) => {
-    const mesh = node as THREE.Mesh
-    if (mesh.isMesh) {
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-    }
-  })
-  return copy
-}
-
 function measureHeight(obj: THREE.Object3D): number {
   const box = new THREE.Box3().setFromObject(obj)
   return Math.max(0.001, box.max.y - box.min.y)
@@ -228,7 +216,18 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   await Promise.all([
     ...MODEL_FILES.map(async (key) => {
       const gltf = await loader.loadAsync(MODEL_URLS[key] as string)
-      const scene = cloneLoaded(gltf.scene)
+      const scene = gltf.scene
+      // Keep the ORIGINAL gltf.scene: cloning it here would detach every
+      // SkinnedMesh from its skeleton (the clone's meshes keep referencing
+      // the source skeleton's bones, so SkeletonUtils.clone on this template
+      // maps no bones and the rigged characters collapse to invisible points).
+      scene.traverse((node) => {
+        const mesh = node as THREE.Mesh
+        if (mesh.isMesh) {
+          mesh.castShadow = true
+          mesh.receiveShadow = true
+        }
+      })
       models.set(key, { scene, height: measureHeight(gltf.scene) })
       for (const clip of gltf.animations) clips.set(clip.name, clip)
       step()

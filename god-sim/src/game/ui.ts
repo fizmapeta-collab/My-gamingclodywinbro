@@ -11,6 +11,7 @@ export interface UiCallbacks {
   onTool(id: ToolId): void
   onSave(): void
   onNewWorld(): void
+  onPause(): void
   onResume(): void
   onToggleSound(on: boolean): void
   onContinue(): void

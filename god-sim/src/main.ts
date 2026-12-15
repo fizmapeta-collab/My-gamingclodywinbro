@@ -54,6 +54,10 @@ function boot(): void {
       ui.hideStart()
       paused = false
     },
+    onPause(): void {
+      ui.showPause(true)
+      paused = true
+    },
     onResume(): void {
       ui.showPause(false)
       paused = false
@@ -170,6 +174,7 @@ try {
       onTool: (): void => undefined,
       onSave: (): void => undefined,
       onNewWorld: (): void => window.location.reload(),
+      onPause: (): void => undefined,
       onResume: (): void => undefined,
       onToggleSound: (): void => undefined,
       onContinue: (): void => window.location.reload(),

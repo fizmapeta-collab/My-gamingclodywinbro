@@ -166,3 +166,39 @@ body {
   color: #ffe8a0;
   font: 600 14px/1.4 system-ui, sans-serif;
 }
+
+/* Второй ряд — силы бога; третий — эпоха-гейтованные постройки. */
+.toolbar.powers {
+  bottom: 58px;
+}
+
+.toolbar.build {
+  bottom: 106px;
+}
+
+.place-btn:disabled {
+  opacity: 0.35;
+}
+
+/* Интро: вуаль тьмы и субтитр «голоса с неба». */
+.intro-darkness {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.intro-subtitle {
+  position: absolute;
+  bottom: 20vh;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  color: #f4ecd0;
+  font: italic 500 20px/1.4 Georgia, serif;
+  text-shadow: 0 0 12px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+

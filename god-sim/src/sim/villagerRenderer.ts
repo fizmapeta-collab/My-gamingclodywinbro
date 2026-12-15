@@ -87,8 +87,16 @@ export class VillagerRenderer {
     }
   }
 
-  /** Assigns instance slots and cloth colors to new villagers (births). */
+  /** Assigns instance slots and cloth colors to new villagers (births).
+   * Slots of villagers who died are released back to the pool. */
   sync(settlement: Settlement): void {
+    const alive = new Set(settlement.villagers.map((v) => v.id))
+    for (const [id, slot] of this.slots) {
+      if (alive.has(id)) continue
+      for (const name of PART_NAMES) this.meshes.get(name)?.setMatrixAt(slot.index, M.hidden)
+      this.slots.delete(id)
+      this.poses.delete(id)
+    }
     const colors = [new THREE.Color(0xb97a4e), new THREE.Color(0x7d8fc0)]
     for (const v of settlement.villagers) {
       if (this.slots.size >= this.capacity && !this.slots.has(v.id)) continue
@@ -156,11 +164,16 @@ export class VillagerRenderer {
         return { armL: -chop, armR: -chop, legL: 0, legR: 0, lean: 0.25 + chop * 0.2, lying: false }
       }
       case 'sleep':
+      case 'dying':
+        // Пока нет ассетных анимаций (этап 4): умирающий ложится.
         return SLEEP
       case 'pray':
         return { armL: -2.4, armR: -2.4, legL: 0, legR: 0, lean: -0.1, lying: false }
       case 'eat':
         return { armL: -1.2, armR: -1.2, legL: 0, legR: 0, lean: 0.1, lying: false }
+      case 'hide':
+        // Crouched behind the palisade: slight lean, arms tucked.
+        return { armL: -0.4, armR: -0.4, legL: 0.5, legR: 0.5, lean: 0.35, lying: false }
       default: {
         // Idle: gentle breathing sway.
         const sway = Math.sin(phase) * 0.06

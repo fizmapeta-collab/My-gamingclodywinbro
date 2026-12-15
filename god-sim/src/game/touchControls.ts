@@ -6,7 +6,23 @@
  */
 import { isTap, pinchFactor, type OrbitState } from './orbitCamera'
 
-export type ToolId = 'camera' | 'raise' | 'lower' | 'water' | 'forest' | 'stones'
+export type ToolId =
+  | 'camera'
+  | 'raise'
+  | 'lower'
+  | 'water'
+  | 'forest'
+  | 'stones'
+  // God powers (targeted ones apply at the tap point).
+  | 'inspire'
+  | 'rain'
+  | 'sun'
+  | 'lightning'
+  | 'blessing'
+  // Building blueprints placed at the tap point.
+  | 'place-farm'
+  | 'place-workshop'
+  | 'place-temple'
 
 export const BRUSH_TOOLS: readonly ToolId[] = ['raise', 'lower', 'water', 'forest', 'stones']
 

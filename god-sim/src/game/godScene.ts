@@ -24,6 +24,8 @@ import { pruneSubmerged, scatterObjects, type WorldObject } from './objects'
 import { Settlement } from '../sim/settlement'
 import { VillagerRenderer } from '../sim/villagerRenderer'
 import { SIM_CONFIG } from '../sim/config'
+import type { Weather, WolfState } from '../sim/events'
+import type { Grave } from '../sim/settlement'
 import { dayPhase, lightingAt, lerpColor, DAY_LENGTH_SECONDS } from './sky'
 import { orbitPosition, type OrbitState } from './orbitCamera'
 import type { ToolId } from './touchControls'
@@ -70,6 +72,20 @@ export class GodScene {
   private objects: WorldObject[] = []
   private ping: THREE.Mesh | null = null
   private pingLife = 0
+  /** Terrain + decorations move together for the intro island rise. */
+  private readonly landGroup = new THREE.Group()
+  /** Graves, wolves, fires, bolts and spirits live here, not in saves. */
+  private readonly fxGroup = new THREE.Group()
+  private graveCount = -1
+  private readonly graveMeshes: THREE.Object3D[] = []
+  private readonly wolfMeshes = new Map<number, THREE.Group>()
+  private readonly fireMeshes: THREE.Mesh[] = []
+  private readonly buildingMeshes: THREE.Object3D[] = []
+  private buildingKey = ''
+  private bolt: THREE.Mesh | null = null
+  private boltLife = 0
+  private readonly spirits: Array<{ points: THREE.Points; life: number }> = []
+  private weather: Weather = 'clear'
 
   constructor(canvas: HTMLCanvasElement, profileOverride?: PerfProfile) {
     // QA flags (?noantialias, ?noshadows) match the ?nossao/?nobloom
@@ -105,7 +121,9 @@ export class GodScene {
     const terrainMaterial = createToonMaterial(this.ramp, 0x7da85a)
     this.terrainMesh = new THREE.Mesh(geo, terrainMaterial)
     this.terrainMesh.receiveShadow = true
-    this.scene.add(this.terrainMesh)
+    this.landGroup.add(this.terrainMesh)
+    this.scene.add(this.landGroup)
+    this.scene.add(this.fxGroup)
 
     this.waterMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(WORLD_SIZE * 2.2, WORLD_SIZE * 2.2),
@@ -131,7 +149,7 @@ export class GodScene {
     this.scene.add(this.sun)
     this.ambient = new THREE.AmbientLight(0x88a0c0, 0.6)
     this.scene.add(this.ambient)
-    this.scene.add(this.objectsGroup)
+    this.landGroup.add(this.objectsGroup)
 
     this.composer = createSceneComposer(this.renderer, this.scene, this.camera, profile)
     this.villagerRenderer = new VillagerRenderer(
@@ -206,6 +224,11 @@ export class GodScene {
     return { changedHeights, added, pruned }
   }
 
+  /** World-space terrain point under a screen tap (powers, placement). */
+  terrainPointAt(clientX: number, clientY: number): { x: number; z: number } | null {
+    return this.screenToTerrainPoint(clientX, clientY)
+  }
+
   /** Tap selection: names a decoration or pings the ground. */
   selectAt(clientX: number, clientY: number): string | null {
     const rect = this.renderer.domElement.getBoundingClientRect()
@@ -269,6 +292,36 @@ export class GodScene {
       water.color.setHex(lerpColor(0x123a66, 0x2a6db5, daylight))
     }
 
+    // Weather tint: rain/storm dim the world, drought bakes it warm.
+    if (this.weather === 'rain' || this.weather === 'storm') {
+      if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.multiplyScalar(0.6)
+      if (this.scene.background instanceof THREE.Color) this.scene.background.multiplyScalar(0.6)
+      this.sun.intensity *= 0.5
+    } else if (this.weather === 'drought') {
+      if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.lerp(new THREE.Color(0xffd9a0), 0.35)
+      if (this.scene.background instanceof THREE.Color) this.scene.background.lerp(new THREE.Color(0xffd9a0), 0.35)
+    }
+
+    if (this.bolt && this.boltLife > 0) {
+      this.boltLife -= dt
+      const material = this.bolt.material
+      if (material instanceof THREE.MeshBasicMaterial) material.opacity = Math.max(0, this.boltLife / 0.3)
+      if (this.boltLife <= 0) this.bolt.visible = false
+    }
+    for (let i = this.spirits.length - 1; i >= 0; i -= 1) {
+      const s = this.spirits[i]
+      if (!s) continue
+      s.life += dt
+      s.points.position.y += dt * 1.2
+      const mat = s.points.material
+      if (mat instanceof THREE.PointsMaterial) mat.opacity = Math.max(0, 0.95 * (1 - s.life / 2.5))
+      if (s.life >= 2.5) {
+        this.fxGroup.remove(s.points)
+        s.points.geometry.dispose()
+        this.spirits.splice(i, 1)
+      }
+    }
+
     if (this.ping && this.pingLife > 0) {
       this.pingLife -= dt
       const material = this.ping.material
@@ -297,6 +350,188 @@ export class GodScene {
   /** Live decoration list for the save manager. */
   exportObjects(): WorldObject[] {
     return this.objects
+  }
+
+  /** Island rise for the intro: 0 under the sea, 1 resting. */
+  setIslandRise(k: number): void {
+    this.landGroup.position.y = -30 * (1 - Math.max(0, Math.min(1, k)))
+  }
+
+  /** Weather tint read each frame by update(). */
+  setWeather(w: Weather): void {
+    this.weather = w
+  }
+
+  /** God lightning visual: a bright bolt above the strike point. */
+  strikeBolt(x: number, z: number): void {
+    if (!this.bolt) {
+      this.bolt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.35, 40, 6),
+        new THREE.MeshBasicMaterial({ color: 0xfff8d8, transparent: true, opacity: 0.9 }),
+      )
+      this.fxGroup.add(this.bolt)
+    }
+    this.bolt.position.set(x, 20 + heightAtWorld(this.terrain, x, z), z)
+    this.bolt.visible = true
+    this.boltLife = 0.3
+  }
+
+  /** Дух света: a brief rising particle burst where someone died. */
+  spawnSpirit(x: number, z: number): void {
+    const y = heightAtWorld(this.terrain, x, z)
+    const positions = new Float32Array(16 * 3)
+    for (let i = 0; i < 16; i += 1) {
+      positions[i * 3] = x + (Math.random() - 0.5) * 0.6
+      positions[i * 3 + 1] = y + 0.3 + Math.random() * 0.4
+      positions[i * 3 + 2] = z + (Math.random() - 0.5) * 0.6
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const points = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({ color: 0xfff2c0, size: 0.35, transparent: true, opacity: 0.95, depthWrite: false }),
+    )
+    this.fxGroup.add(points)
+    this.spirits.push({ points, life: 0 })
+  }
+
+  /** Graves, wolves, fires and completed buildings — rebuilt cheaply. */
+  syncWorldFx(graves: readonly Grave[], wolves: readonly WolfState[], fires: readonly { x: number; z: number }[], settlement: Settlement): void {
+    // Graves: a small standing stone per loss; rebuilt when the count moves.
+    if (graves.length !== this.graveCount) {
+      this.graveCount = graves.length
+      for (const g of this.graveMeshes) this.fxGroup.remove(g)
+      this.graveMeshes.length = 0
+      for (const g of graves) {
+        const stone = new THREE.Mesh(this.stoneGeometry, createToonMaterial(this.ramp, 0x8a8f96))
+        stone.scale.set(0.5, 0.7, 0.25)
+        stone.position.set(g.x, heightAtWorld(this.terrain, g.x, g.z) + 0.15, g.z)
+        stone.userData['label'] = `Могилка: ${g.name}`
+        this.fxGroup.add(stone)
+        this.graveMeshes.push(stone)
+      }
+    }
+
+    // Wolves: dark low bodies, added and removed by id.
+    const seen = new Set<number>()
+    for (const w of wolves) {
+      seen.add(w.id)
+      let mesh = this.wolfMeshes.get(w.id)
+      if (!mesh) {
+        mesh = this.makeWolf()
+        this.wolfMeshes.set(w.id, mesh)
+        this.fxGroup.add(mesh)
+      }
+      mesh.position.set(w.x, heightAtWorld(this.terrain, w.x, w.z), w.z)
+      mesh.visible = true
+    }
+    for (const [id, mesh] of this.wolfMeshes) {
+      if (!seen.has(id)) {
+        this.fxGroup.remove(mesh)
+        this.wolfMeshes.delete(id)
+      }
+    }
+
+    // Fires: an emissive flame cone on each burning tree.
+    while (this.fireMeshes.length > fires.length) {
+      const mesh = this.fireMeshes.pop()
+      if (mesh) this.fxGroup.remove(mesh)
+    }
+    while (this.fireMeshes.length < fires.length) {
+      const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 6), new THREE.MeshBasicMaterial({ color: 0xff7a20 }))
+      this.fireMeshes.push(mesh)
+      this.fxGroup.add(mesh)
+    }
+    fires.forEach((f, i) => {
+      const mesh = this.fireMeshes[i]
+      mesh?.position.set(f.x, heightAtWorld(this.terrain, f.x, f.z) + 1.1, f.z)
+    })
+
+    // Buildings: huts, farms, the workshop and the temple.
+    const key = `${settlement.huts.length}:${settlement.farms.length}:${settlement.workshops}:${settlement.templeBuilt}`
+    if (key !== this.buildingKey) {
+      this.buildingKey = key
+      for (const b of this.buildingMeshes) this.fxGroup.remove(b)
+      this.buildingMeshes.length = 0
+      for (const h of settlement.huts) this.placeBuilding(this.makeHut(), h.x, h.z)
+      for (const f of settlement.farms) this.placeBuilding(this.makeFarm(), f.x, f.z)
+      for (let i = 0; i < settlement.workshops; i += 1) this.placeBuilding(this.makeWorkshop(), 8 + i * 4, -6)
+      if (settlement.templeBuilt) this.placeBuilding(this.makeTemple(), 0, -14)
+    }
+  }
+
+  private placeBuilding(mesh: THREE.Object3D, x: number, z: number): void {
+    mesh.position.set(x, heightAtWorld(this.terrain, x, z), z)
+    this.buildingMeshes.push(mesh)
+    this.fxGroup.add(mesh)
+  }
+
+  private makeWolf(): THREE.Group {
+    const g = new THREE.Group()
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, 0.4), createToonMaterial(this.ramp, 0x3d3d47))
+    body.position.y = 0.45
+    body.castShadow = true
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.35), createToonMaterial(this.ramp, 0x4a4a55))
+    head.position.set(0.55, 0.62, 0)
+    g.add(body, head)
+    g.userData['label'] = 'Волк'
+    return g
+  }
+
+  private makeHut(): THREE.Group {
+    const g = new THREE.Group()
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 1, 8), createToonMaterial(this.ramp, 0x9a6a3f))
+    base.position.y = 0.5
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.5, 1, 8), createToonMaterial(this.ramp, 0x6e4a28))
+    roof.position.y = 1.5
+    base.castShadow = true
+    roof.castShadow = true
+    g.add(base, roof)
+    g.userData['label'] = 'Хижина'
+    return g
+  }
+
+  private makeFarm(): THREE.Group {
+    const g = new THREE.Group()
+    const soil = new THREE.Mesh(new THREE.BoxGeometry(4, 0.15, 3), createToonMaterial(this.ramp, 0x7a5a30))
+    soil.position.y = 0.08
+    soil.receiveShadow = true
+    const sprouts = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.25, 2.4), createToonMaterial(this.ramp, 0x5fa04a))
+    sprouts.position.y = 0.25
+    g.add(soil, sprouts)
+    g.userData['label'] = 'Ферма'
+    return g
+  }
+
+  private makeWorkshop(): THREE.Group {
+    const g = new THREE.Group()
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 2), createToonMaterial(this.ramp, 0x8a6a3f))
+    base.position.y = 0.7
+    base.castShadow = true
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2, 1, 4), createToonMaterial(this.ramp, 0x555a60))
+    roof.position.y = 1.9
+    roof.rotation.y = Math.PI / 4
+    g.add(base, roof)
+    g.userData['label'] = 'Мастерская'
+    return g
+  }
+
+  private makeTemple(): THREE.Group {
+    const g = new THREE.Group()
+    const base = new THREE.Mesh(new THREE.BoxGeometry(6, 2.4, 4), createToonMaterial(this.ramp, 0xd8cba8))
+    base.position.y = 1.2
+    base.castShadow = true
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 1.8, 4), createToonMaterial(this.ramp, 0xc8a23c))
+    roof.position.y = 3.3
+    roof.rotation.y = Math.PI / 4
+    for (let i = 0; i < 4; i += 1) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.4, 8), createToonMaterial(this.ramp, 0xe8dfc0))
+      col.position.set(-2.2 + (i % 2) * 4.4, 1.2, -1.4 + Math.floor(i / 2) * 2.8)
+      g.add(col)
+    }
+    g.add(base, roof)
+    g.userData['label'] = 'Великий храм'
+    return g
   }
 
   dispose(): void {

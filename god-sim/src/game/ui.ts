@@ -6,6 +6,10 @@
 import { DAY_LENGTH_SECONDS, dayPhase } from './sky'
 import type { GameState } from './gameState'
 import type { ToolId } from './touchControls'
+import { GOD_POWERS, type GodPowerId } from '../sim/powers'
+import type { SimConfig } from '../sim/config'
+
+export type PlacementKind = 'farm' | 'workshop' | 'temple'
 
 export interface UiCallbacks {
   onTool(id: ToolId): void
@@ -15,6 +19,8 @@ export interface UiCallbacks {
   onResume(): void
   onToggleSound(on: boolean): void
   onContinue(): void
+  onPower(id: GodPowerId): void
+  onPlaceBuilding(kind: PlacementKind): void
 }
 
 export interface UiHandles {
@@ -25,6 +31,15 @@ export interface UiHandles {
   hideStart(): void
   toast(text: string): void
   showError(message: string): void
+  /** Enables era-gated building buttons; farm needs era 2, workshop and
+   * the Great Temple era 3. */
+  setEra(epoch: number): void
+  /** Финальная сцена Великого храма (once, then free play). */
+  showFinale(): void
+  /** «Голос с неба» — the intro voice line subtitle. */
+  setIntroSubtitle(text: string | null): void
+  /** Intro darkness veil, 0..1 (1 = screen fully dark). */
+  setIntroDarkness(alpha: number): void
 }
 
 const TOOL_LABELS: ReadonlyArray<{ id: ToolId; label: string }> = [
@@ -55,7 +70,7 @@ export function formatTimeOfDay(timeOfDay: number): string {
   return `${String(Math.floor(hours)).padStart(2, '0')}:${String(Math.floor((hours % 1) * 60)).padStart(2, '0')}`
 }
 
-export function createUi(root: HTMLElement, callbacks: UiCallbacks): UiHandles {
+export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: SimConfig): UiHandles {
   // HUD top bar.
   const hud = el('div', 'hud')
   const faith = el('span', 'hud-item', '✨ 0')
@@ -80,6 +95,34 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks): UiHandles {
     btn.addEventListener('click', () => callbacks.onTool(id))
     toolButtons.set(id, btn)
     toolbar.append(btn)
+  }
+
+  // God powers row: costs ride in the title, the button casts directly.
+  const powersBar = el('div', 'toolbar powers')
+  for (const power of GOD_POWERS) {
+    const cost = config ? power.cost(config) : 0
+    const btn = el('button', 'tool-btn power-btn', power.label)
+    btn.type = 'button'
+    btn.title = `Вера: ${cost}`
+    btn.addEventListener('click', () => callbacks.onPower(power.id))
+    toolButtons.set(power.id, btn)
+    powersBar.append(btn)
+  }
+
+  // Building blueprints: era-gated, placed at the tap point.
+  const buildBar = el('div', 'toolbar build')
+  const farmBtn = el('button', 'tool-btn place-btn', '🌾 Ферма')
+  const workshopBtn = el('button', 'tool-btn place-btn', '🔨 Мастерская')
+  const templeBtn = el('button', 'tool-btn place-btn', '🏛 Великий храм')
+  for (const [btn, kind] of [
+    [farmBtn, 'farm'],
+    [workshopBtn, 'workshop'],
+    [templeBtn, 'temple'],
+  ] as const) {
+    btn.type = 'button'
+    btn.disabled = true
+    btn.addEventListener('click', () => callbacks.onPlaceBuilding(kind))
+    buildBar.append(btn)
   }
 
   // Pause menu.
@@ -124,7 +167,23 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks): UiHandles {
   errorBox.append(el('h2', undefined, 'Ошибка'), el('p', 'subtitle', ''))
   errorOverlay.append(errorBox)
 
-  root.append(hud, pauseBtn, toolbar, toastEl, pauseOverlay, startOverlay, errorOverlay)
+  // Finale overlay: Великий храм достроен — story ends, free play begins.
+  const finaleOverlay = el('div', 'overlay hidden')
+  const finaleBox = el('div', 'panel')
+  finaleBox.append(
+    el('h2', undefined, 'Великий храм воздвигнут'),
+    el('p', 'subtitle', 'Твоя цивилизация состоялась. Дальше — свободная игра.'),
+  )
+  const finaleBtn = el('button', 'menu-btn', 'Продолжить игру')
+  finaleBtn.addEventListener('click', () => finaleOverlay.classList.add('hidden'))
+  finaleBox.append(finaleBtn)
+  finaleOverlay.append(finaleBox)
+
+  // Intro subtitle: the voice from the sky, over a darkness veil.
+  const introSubtitle = el('div', 'intro-subtitle hidden')
+  const introDarkness = el('div', 'intro-darkness hidden')
+
+  root.append(introDarkness, hud, pauseBtn, toolbar, powersBar, buildBar, introSubtitle, toastEl, pauseOverlay, startOverlay, finaleOverlay, errorOverlay)
 
   return {
     updateHud(state: GameState): void {
@@ -161,6 +220,22 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks): UiHandles {
       const p = errorBox.querySelector('p')
       if (p) p.textContent = message
       errorOverlay.classList.remove('hidden')
+    },
+    setEra(epoch: number): void {
+      farmBtn.disabled = epoch < 2
+      workshopBtn.disabled = epoch < 3
+      templeBtn.disabled = epoch < 3
+    },
+    showFinale(): void {
+      finaleOverlay.classList.remove('hidden')
+    },
+    setIntroSubtitle(text: string | null): void {
+      introSubtitle.textContent = text ?? ''
+      introSubtitle.classList.toggle('hidden', text === null)
+    },
+    setIntroDarkness(alpha: number): void {
+      introDarkness.style.opacity = String(Math.max(0, Math.min(1, alpha)))
+      introDarkness.classList.toggle('hidden', alpha <= 0)
     },
   }
 }

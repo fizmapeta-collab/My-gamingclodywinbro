@@ -67,12 +67,104 @@ export interface LimitsConfig {
   hutWoodCost: number
 }
 
+/** Смерти (правка владельца 15.12): голод, волки, старость, траур. */
+export interface DeathConfig {
+  /** Hunger pinned at 0 this long → the villager starts dying. */
+  starveDeathSeconds: number
+  /** Dying window: a blessing applied within it saves the villager. */
+  blessingWindowSeconds: number
+  /** Satiety a blessing restores to a saved villager. */
+  blessingHungerRestore: number
+  /** Old age claims villagers starting in this era (поздние эпохи). */
+  oldAgeEra: number
+  /** Lifespan in seconds of sim time (one game day = 120s). */
+  lifespanSeconds: number
+  /** Deaths spread over this window after the lifespan so the tribe
+   * does not die all at once. */
+  oldAgeSpreadSeconds: number
+  /** Instant mood drop for every living villager when someone dies. */
+  griefMoodLoss: number
+  /** Mourning lasts one game day (DAY_LENGTH_SECONDS). */
+  mourningSeconds: number
+}
+
+/** События §3: волки ночью, гроза с поджогами, засуха, странник. */
+export interface EventsConfig {
+  /** Wolves prowl at night at most once per this many seconds. */
+  wolfNightIntervalSeconds: number
+  wolfPackSize: number
+  /** World units per second — slightly faster than a villager. */
+  wolfWalkSpeed: number
+  /** Contact distance at which a wolf kills an unhidden villager. */
+  wolfKillRadius: number
+  /** Lightning scares wolves within this radius of the strike. */
+  wolfScareRadius: number
+  /** Villagers within this radius of a hut count as hidden. */
+  shelterRadius: number
+  /** A storm (with tree ignitions) may start at most once per this. */
+  stormIntervalSeconds: number
+  stormDurationSeconds: number
+  /** A storm bolt ignites a random tree every this many seconds. */
+  stormIgniteSeconds: number
+  /** Seconds a burning tree keeps burning before burning out. */
+  burnDownSeconds: number
+  /** A drought may start at most once per this many seconds. */
+  droughtIntervalSeconds: number
+  droughtDurationSeconds: number
+  /** A wanderer joins when the average mood stays above this. */
+  wandererMoodThreshold: number
+  wandererCooldownSeconds: number
+}
+
+/** Силы бога §3 (правка владельца): цена в вере, недостаток блокирует. */
+export interface PowersConfig {
+  inspireCost: number
+  rainCost: number
+  sunCost: number
+  lightningCost: number
+  blessingCost: number
+  /** Mood boost for every villager from вдохновение. */
+  inspireMoodBoost: number
+  /** Farm yield multiplier while it rains. */
+  rainFarmBoost: number
+  /** A god lightning strike ignites the nearest tree within this radius. */
+  lightningTreeRadius: number
+  /** Blessing reaches a dying villager within this radius. */
+  blessingRadius: number
+}
+
+/** Эпохи §3: пороги переходов, кап населения, цены построек. */
+export interface EraConfig {
+  /** Population caps per era: 1 → Племя, 2 → Община, 3 → Цивилизация. */
+  popCaps: readonly [number, number, number]
+  /** Era 1 → 2: хижины, еда и идол (молитвенное место). */
+  era2Huts: number
+  era2Food: number
+  /** Era 2 → 3: фермы, мастерская и вера. */
+  era3Farms: number
+  era3Workshops: number
+  era3Faith: number
+  farmWoodCost: number
+  workshopWoodCost: number
+  workshopStoneCost: number
+  templeWoodCost: number
+  templeStoneCost: number
+  /** Food per second produced by one working farm slot. */
+  farmFoodPerSecond: number
+  /** Farmers a single farm can hold. */
+  farmWorkerSlots: number
+}
+
 export interface SimConfig {
   needs: NeedsConfig
   work: WorkConfig
   birth: BirthConfig
   faith: FaithConfig
   limits: LimitsConfig
+  death: DeathConfig
+  events: EventsConfig
+  powers: PowersConfig
+  era: EraConfig
 }
 
 export const SIM_CONFIG: SimConfig = {
@@ -119,5 +211,64 @@ export const SIM_CONFIG: SimConfig = {
   limits: {
     maxVillagers: 50,
     hutWoodCost: 20,
+  },
+  death: {
+    /** 20s of hunger pinned at 0 → dying; long enough that a rescued
+     * gather cycle (walk + eat ≈ 12s) still saves the hungry. */
+    starveDeathSeconds: 20,
+    blessingWindowSeconds: 12,
+    blessingHungerRestore: 40,
+    /** Старость — только с эпохи Общины. */
+    oldAgeEra: 2,
+    /** ~7.5 game days of life; spread staggers the reaper. */
+    lifespanSeconds: 900,
+    oldAgeSpreadSeconds: 300,
+    griefMoodLoss: 30,
+    mourningSeconds: 120,
+  },
+  events: {
+    /** Wolves prowl roughly every second night (a night ≈ 60s). */
+    wolfNightIntervalSeconds: 110,
+    wolfPackSize: 2,
+    wolfWalkSpeed: 3.2,
+    wolfKillRadius: 0.9,
+    wolfScareRadius: 6,
+    shelterRadius: 3,
+    stormIntervalSeconds: 180,
+    stormDurationSeconds: 40,
+    stormIgniteSeconds: 12,
+    burnDownSeconds: 15,
+    droughtIntervalSeconds: 240,
+    droughtDurationSeconds: 60,
+    wandererMoodThreshold: 80,
+    wandererCooldownSeconds: 120,
+  },
+  powers: {
+    inspireCost: 10,
+    rainCost: 15,
+    sunCost: 10,
+    lightningCost: 20,
+    blessingCost: 25,
+    inspireMoodBoost: 25,
+    rainFarmBoost: 1.5,
+    lightningTreeRadius: 4,
+    blessingRadius: 6,
+  },
+  era: {
+    popCaps: [8, 20, 50],
+    era2Huts: 5,
+    era2Food: 50,
+    era3Farms: 2,
+    era3Workshops: 1,
+    era3Faith: 150,
+    farmWoodCost: 20,
+    workshopWoodCost: 30,
+    workshopStoneCost: 20,
+    templeWoodCost: 100,
+    templeStoneCost: 60,
+    /** 0.8 food/s per working slot ≈ half a villager's drain — farms
+     * beat gathering only when several slots work. */
+    farmFoodPerSecond: 0.8,
+    farmWorkerSlots: 2,
   },
 }

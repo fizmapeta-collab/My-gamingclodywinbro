@@ -91,7 +91,7 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks): UiHandles {
   const newWorldBtn = el('button', 'menu-btn', '🌍 Новый мир')
   const soundBtn = el('button', 'menu-btn', '🔊 Звук: вкл')
   let soundOn = true
-  pauseBtn.addEventListener('click', () => callbacks.onResume())
+  pauseBtn.addEventListener('click', () => callbacks.onPause())
   resumeBtn.addEventListener('click', () => callbacks.onResume())
   saveBtn.addEventListener('click', () => callbacks.onSave())
   newWorldBtn.addEventListener('click', () => callbacks.onNewWorld())

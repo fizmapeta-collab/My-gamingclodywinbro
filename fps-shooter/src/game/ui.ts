@@ -84,7 +84,7 @@ const STYLE = `
 .fs-overlay { position: fixed; inset: 0; z-index: 10; pointer-events: none; font-family: 'Segoe UI', system-ui, sans-serif; color: #fff; }
 .fs-overlay * { pointer-events: auto; }
 .fs-panel { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(10, 14, 26, 0.88); }
-.fs-panel.hidden, .fs-hud.hidden, .fs-sub.hidden, .fs-pause.hidden, .fs-end.hidden { display: none; }
+.fs-panel.hidden, .fs-hud.hidden, .fs-pause.hidden, .fs-end.hidden, .fs-overlay .hidden { display: none; }
 .fs-title { font-size: 42px; font-weight: 700; letter-spacing: 2px; color: #ffd77a; }
 .fs-subtitle { font-size: 15px; color: #b8c4dd; }
 .fs-currency { font-size: 18px; color: #ffd77a; }

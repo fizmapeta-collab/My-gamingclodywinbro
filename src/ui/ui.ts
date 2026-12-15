@@ -9,9 +9,6 @@ export interface UICallbacks {
   onToggleVoice: (enabled: boolean) => void
   onToMenu: () => void
   onRespawn: () => void
-  onAttack: () => void
-  onDash: () => void
-  onAbility: () => void
   onPause: () => void
   /** Advance/skip the current cutscene; absent when no cutscene UI is wired. */
   onCutsceneAdvance?: () => void
@@ -296,6 +293,9 @@ export class UI {
   private readonly soundBtn: HTMLButtonElement
   private readonly damagePool: HTMLElement[] = []
   private readonly voiceBtn: HTMLButtonElement
+  private readonly attackButton: HTMLButtonElement
+  private readonly dashButton: HTMLButtonElement
+  private readonly abilityButton: HTMLButtonElement
   private soundOn = true
   private voiceOn = true
 
@@ -329,15 +329,14 @@ export class UI {
     this.knob = el('div', 'knob')
     this.joystick.appendChild(this.knob)
 
-    // Action buttons.
+    // Action buttons: wired straight to the game's combat methods. They are
+    // inert until Game (or a test) attaches pointerdown listeners — same
+    // late-binding pattern as the joystick element.
     const actions = el('div', 'action-buttons')
-    const abilityBtn = el('button', 'action-btn ability', '✦')
-    abilityBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.cb.onAbility() })
-    const dashBtn = el('button', 'action-btn', '»')
-    dashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.cb.onDash() })
-    const attackBtn = el('button', 'action-btn', '⚔')
-    attackBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.cb.onAttack() })
-    actions.append(abilityBtn, dashBtn, attackBtn)
+    this.abilityButton = el('button', 'action-btn ability', '✦') as HTMLButtonElement
+    this.dashButton = el('button', 'action-btn', '»') as HTMLButtonElement
+    this.attackButton = el('button', 'action-btn', '⚔') as HTMLButtonElement
+    actions.append(this.abilityButton, this.dashButton, this.attackButton)
 
     this.hud.append(topbar, this.bossBar, this.joystick, actions)
 
@@ -542,6 +541,19 @@ export class UI {
 
   get joystickElement(): HTMLElement {
     return this.joystick
+  }
+
+  /** Action buttons for the game layer to wire combat input onto. */
+  get attackButtonElement(): HTMLButtonElement {
+    return this.attackButton
+  }
+
+  get dashButtonElement(): HTMLButtonElement {
+    return this.dashButton
+  }
+
+  get abilityButtonElement(): HTMLButtonElement {
+    return this.abilityButton
   }
 
   get knobElement(): HTMLElement {

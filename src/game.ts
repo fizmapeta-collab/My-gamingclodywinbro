@@ -66,10 +66,18 @@ export class Game {
         this.yaw += yawDelta
         this.pitch = Math.max(0.05, Math.min(1.2, this.pitch + pitchDelta))
       },
-      onAttack: () => this.doAttack(),
-      onDash: () => this.doDash(),
-      onAbility: () => this.doAbility(),
     })
+
+    // Action buttons dispatch straight to the combat methods. The game
+    // outlives boot()'s local scope, so expose them via the public accessors
+    // (attackButton etc.) rather than routing through the UICallbacks layer.
+    const press = (fn: () => void) => (e: PointerEvent): void => {
+      e.preventDefault()
+      fn()
+    }
+    ui.attackButtonElement.addEventListener('pointerdown', press(() => this.doAttack()))
+    ui.dashButtonElement.addEventListener('pointerdown', press(() => this.doDash()))
+    ui.abilityButtonElement.addEventListener('pointerdown', press(() => this.doAbility()))
 
     window.addEventListener('resize', this.onResize)
     window.addEventListener('orientationchange', this.onResize)
@@ -171,14 +179,16 @@ export class Game {
     this.voice.cancel()
   }
 
-  private doAttack(): void {
+  /** Sword swing: swing trail, sound and chapter-level damage to the nearest enemy. */
+  doAttack(): void {
     if (this.state.phase !== 'playing' || !this.chapter) return
     this.audio.play('attack')
     this.vfx.swingTrail(this.chapter.player.root)
     this.chapter.attack()
   }
 
-  private doDash(): void {
+  /** Dash: a quick lunge in the facing direction. */
+  doDash(): void {
     if (this.state.phase !== 'playing' || !this.chapter) return
     if (!this.chapter.player.canDash()) return
     this.chapter.player.startDash()
@@ -191,7 +201,8 @@ export class Game {
     this.chapter.player.root.position.addScaledVector(forward, lunge)
   }
 
-  private doAbility(): void {
+  /** Magic burst: glow plus the chapter's area attack. */
+  doAbility(): void {
     if (this.state.phase !== 'playing' || !this.chapter) return
     this.audio.play('boss')
     this.chapter.player.abilityGlow()
@@ -308,9 +319,6 @@ export function boot(container: HTMLElement, library: AssetLibrary): Game {
     onToggleVoice: (enabled) => game.setVoiceEnabled(enabled),
     onToMenu: () => state.toMenu(),
     onRespawn: () => state.respawnAtCheckpoint(),
-    onAttack: () => {},
-    onDash: () => {},
-    onAbility: () => {},
     onPause: () => {
       state.pause()
       game.cancelVoice()

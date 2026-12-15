@@ -16,7 +16,9 @@ export interface ViewmodelParts {
 }
 
 function part(group: THREE.Group, painted: Map<string, THREE.Mesh>, name: string, w: number, h: number, d: number, x: number, y: number, z: number): void {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshToonMaterial({ color: 0xffffff }))
+  // Unlit on purpose: a viewmodel rides the camera and often faces away
+  // from the sun — fullbright paint keeps the equipped skin readable.
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: 0xffffff }))
   mesh.position.set(x, y, z)
   mesh.name = name
   group.add(mesh)
@@ -60,12 +62,12 @@ export function buildViewmodel(weapon: WeaponId, skin: SkinDef): ViewmodelParts 
 export function applySkin(parts: ViewmodelParts, skin: SkinDef): void {
   const body = parts.painted.get('body')
   if (body) {
-    const material = body.material as THREE.MeshToonMaterial
+    const material = body.material as THREE.MeshBasicMaterial
     material.color.setHex(skin.body)
   }
   const accent = parts.painted.get('accent')
   if (accent) {
-    const material = accent.material as THREE.MeshToonMaterial
+    const material = accent.material as THREE.MeshBasicMaterial
     material.color.setHex(skin.accent)
   }
 }
@@ -73,5 +75,5 @@ export function applySkin(parts: ViewmodelParts, skin: SkinDef): void {
 /** Body paint of a built viewmodel — the test observable for "equip changed the model". */
 export function bodyColorOf(parts: ViewmodelParts): number {
   const body = parts.painted.get('body') as THREE.Mesh
-  return (body.material as THREE.MeshToonMaterial).color.getHex()
+  return (body.material as THREE.MeshBasicMaterial).color.getHex()
 }

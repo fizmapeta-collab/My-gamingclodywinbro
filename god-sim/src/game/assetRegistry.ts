@@ -120,14 +120,14 @@ import terrainRockUrl from '../assets/generated/terrain-rock.jpg?url'
 import terrainSandUrl from '../assets/generated/terrain-sand.jpg?url'
 import terrainSnowUrl from '../assets/generated/terrain-snow.jpg?url'
 
-/** Splat layers, lowest to highest: shore sand → grass → rock → snow. */
+/** Splat layers: файлы — истина (тесты), URL-карта — по имени файла. */
 export const SPLAT_FILES = ['terrain-grass.jpg', 'terrain-rock.jpg', 'terrain-sand.jpg', 'terrain-snow.jpg'] as const
 
 export const SPLAT_URLS = {
-  grass: terrainGrassUrl,
-  rock: terrainRockUrl,
-  sand: terrainSandUrl,
-  snow: terrainSnowUrl,
+  'terrain-grass.jpg': terrainGrassUrl,
+  'terrain-rock.jpg': terrainRockUrl,
+  'terrain-sand.jpg': terrainSandUrl,
+  'terrain-snow.jpg': terrainSnowUrl,
 } as const
 
 import musicCalmUrl from '../assets/audio/music-calm.mp3?url'
@@ -236,7 +236,7 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
     ...SPLAT_FILES.map(async (file) => {
       const texture = await new Promise<THREE.Texture>((resolve, reject) => {
         const texLoader = new THREE.TextureLoader()
-        texLoader.load(SPLAT_URLS[file as keyof typeof SPLAT_URLS] as string, resolve, undefined, reject)
+        texLoader.load(SPLAT_URLS[file as keyof typeof SPLAT_URLS], resolve, undefined, reject)
       })
       texture.wrapS = THREE.RepeatWrapping
       texture.wrapT = THREE.RepeatWrapping

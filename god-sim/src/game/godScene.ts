@@ -21,6 +21,9 @@ import {
   type TerrainState,
 } from './terrain'
 import { pruneSubmerged, scatterObjects, type WorldObject } from './objects'
+import { Settlement } from '../sim/settlement'
+import { VillagerRenderer } from '../sim/villagerRenderer'
+import { SIM_CONFIG } from '../sim/config'
 import { dayPhase, lightingAt, lerpColor, DAY_LENGTH_SECONDS } from './sky'
 import { orbitPosition, type OrbitState } from './orbitCamera'
 import type { ToolId } from './touchControls'
@@ -43,9 +46,17 @@ export class GodScene {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly terrain: TerrainState
+  /** Village simulation (spec §2); null until the first two are placed. */
+  readonly settlement = new Settlement({
+    stockpile: { x: 0, z: 0 },
+    spots: { wood: { x: 12, z: 6 }, stone: { x: -12, z: 4 }, food: { x: 6, z: 12 } },
+  })
+  /** Villager meshes; public so the stress page's QA handle can inspect it. */
+  readonly villagerRenderer: VillagerRenderer
 
   private readonly composer: SceneComposer
-  private readonly ramp: THREE.DataTexture
+  /** Shared toon ramp; villagers and other actors shade with it too. */
+  readonly ramp: THREE.DataTexture
   private readonly terrainMesh: THREE.Mesh
   private readonly terrainPositions: THREE.BufferAttribute
   private readonly waterMesh: THREE.Mesh
@@ -61,7 +72,10 @@ export class GodScene {
   private pingLife = 0
 
   constructor(canvas: HTMLCanvasElement, profileOverride?: PerfProfile) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+    // QA flags (?noantialias, ?noshadows) match the ?nossao/?nobloom
+    // pattern of the post-processing chain — used by the stress harness.
+    const flag = (name: string): boolean => typeof window !== 'undefined' && window.location.search.includes(name)
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !flag('noantialias') })
     const profile = profileOverride ?? selectPerfProfile(
       window.matchMedia('(pointer: coarse)').matches,
       navigator.maxTouchPoints,
@@ -69,7 +83,7 @@ export class GodScene {
     )
     this.renderer.setPixelRatio(cappedDpr(window.devicePixelRatio, profile.dprCap))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.enabled = !flag('noshadows')
     this.renderer.shadowMap.type = profile.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap
 
     this.scene = new THREE.Scene()
@@ -120,6 +134,12 @@ export class GodScene {
     this.scene.add(this.objectsGroup)
 
     this.composer = createSceneComposer(this.renderer, this.scene, this.camera, profile)
+    this.villagerRenderer = new VillagerRenderer(
+      this.scene,
+      this.ramp,
+      (x, z) => heightAtWorld(this.terrain, x, z),
+      SIM_CONFIG.limits.maxVillagers,
+    )
     this.syncObjects()
   }
 
@@ -203,6 +223,28 @@ export class GodScene {
     if (!point) return null
     this.spawnPing(point.x, point.z)
     return `${point.x.toFixed(1)}, ${point.z.toFixed(1)}`
+  }
+
+  /** Первые два жителя — игрок ставит их точкой кисти (spec §2). */
+  placeFirstVillagers(clientX: number, clientY: number): number {
+    const point = this.screenToTerrainPoint(clientX, clientY)
+    if (!point) return 0
+    const placed = this.settlement.placeFirstVillagers(point.x, point.z)
+    this.villagerRenderer.sync(this.settlement)
+    return placed.length
+  }
+
+  /** Simulation tick + villager pose update (called once per frame). */
+  updateVillagers(dt: number): void {
+    if (dt <= 0) return
+    this.settlement.tick(dt)
+    this.villagerRenderer.sync(this.settlement)
+    this.villagerRenderer.update(this.settlement, this.camera, dt)
+  }
+
+  /** Live settlement snapshot for the HUD and save manager. */
+  exportSettlement(): ReturnType<Settlement['snapshot']> {
+    return this.settlement.snapshot()
   }
 
   /** Day/night lighting from the world clock; water reacts to the light. */

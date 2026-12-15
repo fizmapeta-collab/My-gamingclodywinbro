@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js'
+import { DESKTOP_PERF, type PerfProfile } from './vfx'
 
 /**
  * Post-processing: SSAO ambient occlusion, Unreal bloom, and a combined
@@ -61,6 +62,7 @@ export function createSceneComposer(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.Camera,
+  profile: PerfProfile = DESKTOP_PERF,
 ): SceneComposer {
   const size = renderer.getSize(new THREE.Vector2())
   const composer = new EffectComposer(renderer)
@@ -68,9 +70,11 @@ export function createSceneComposer(
 
   const flag = (name: string): boolean =>
     typeof window !== 'undefined' && window.location.search.includes(name)
-  if (!flag('nossao')) {
+  // QA flags (?nossao, ?nobloom) can additionally force a pass off.
+  if (profile.ssao && !flag('nossao')) {
     // SSAO: contact shadows where geometry overlaps. Conservative settings —
-    // this runs on mid-range phones.
+    // this runs on mid-range phones (desktop profile only: the several full
+    // scene pre-passes are the costliest part of the chain on tiled GPUs).
     const ssao = new SSAOPass(scene, camera, size.x, size.y)
     ssao.kernelRadius = 0.5
     ssao.minDistance = 0.005
@@ -78,7 +82,19 @@ export function createSceneComposer(
     composer.addPass(ssao)
   }
   if (!flag('nobloom')) {
-    composer.addPass(new UnrealBloomPass(size, 0.35, 0.6, 0.92))
+    const bloom = new UnrealBloomPass(
+      size.clone().multiplyScalar(profile.bloomScale),
+      0.35,
+      0.6,
+      0.92,
+    )
+    if (profile.bloomScale !== 1) {
+      // Keep the bloom render targets at the scaled resolution through
+      // composer resizes (EffectComposer calls setSize with full size).
+      const origSetSize = bloom.setSize.bind(bloom)
+      bloom.setSize = (w: number, h: number) => origSetSize(w * profile.bloomScale, h * profile.bloomScale)
+    }
+    composer.addPass(bloom)
   }
   if (!flag('nograde')) {
     composer.addPass(new ShaderPass(GradeShader))

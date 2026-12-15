@@ -310,8 +310,6 @@ export class Chapter1 {
     // Player movement relative to camera yaw.
     const moved = movePlayerRoot(this.player.root, moveDir, yaw, dt, 6)
     this.player.setLocomotion(moved ? 6 : 0)
-    // Light footprints while sprinting.
-    if (moved) this.hooks.vfx?.runTrail(this.player.root.position)
 
     // Keep the player on the island.
     clampToRadius(this.player.root, ARENA_RADIUS)

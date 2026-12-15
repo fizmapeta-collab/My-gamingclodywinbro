@@ -10,7 +10,8 @@
  * cutscene that plays on «Новый мир» only.
  */
 import './styles.css'
-import { AudioManager } from './engine/audio'
+import { AudioManager, musicForState } from './engine/audio'
+import { loadAssets } from './game/assetRegistry'
 import { GodScene } from './game/godScene'
 import {
   BRUSH_FAITH_COST,
@@ -47,6 +48,13 @@ const AUTOSAVE_SECONDS = 30
 const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 75 }
 /** Rain cast lasts as long as a storm would. */
 const RAIN_DURATION_SECONDS = 40
+/** QA capture aid (?speed=N): scales simulation time for evidence
+ * screenshots in the software-rendered harness (rAF there runs ~1 fps,
+ * which strangled the stage-3 night capture). Does not touch content. */
+const QA_SPEED = (() => {
+  const raw = Number(new URLSearchParams(window.location.search).get('speed') ?? '1')
+  return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 20) : 1
+})()
 
 const EVENT_TOASTS: Readonly<Record<string, string>> = {
   wolvesArrived: '🐺 Волки вышли на охоту! Жители прячутся по хижинам',
@@ -86,6 +94,10 @@ function boot(): void {
   let intro: IntroState | null = null
   /** The Great Temple finale shows once; afterwards it is free play. */
   let finaleShown = false
+  /** Sound triggers diff against the previous frame's sim state. */
+  let lastGraveCount = 0
+  let lastBuildingCount = 0
+  let lastTempleBuilt = false
 
   const ui = createUi(uiRoot, {
     onTool(id): void {
@@ -166,6 +178,18 @@ function boot(): void {
     },
   }, SIM_CONFIG)
 
+  // Part 4: asset registry load → scene systems, rigged villagers, audio.
+  void loadAssets()
+    .then((bundle) => {
+      scene.attachAssets(bundle)
+      scene.villagerRenderer.attach(bundle)
+      audio.setBuffers(bundle.audio)
+    })
+    .catch((err: unknown) => {
+      console.error(err)
+      ui.showError('Ассеты не загрузились — обновите страницу. ' + String((err as Error)?.message ?? err))
+    })
+
   function powerLabel(id: GodPowerId): string {
     return GOD_POWERS.find((p) => p.id === id)?.label ?? id
   }
@@ -180,6 +204,7 @@ function boot(): void {
           return false
         }
         settlement.inspire()
+        audio.playEvent('faith-boost')
         ui.toast('✨ Вдохновение: настроение жителей выросло')
         return true
       }
@@ -196,12 +221,16 @@ function boot(): void {
       case 'lightning': {
         if (!point) return false
         scene.strikeBolt(point.x, point.z)
+        scene.emitSparks(point.x, point.z)
+        audio.playEvent('lightning')
         const trees = scene.exportObjects().filter((o) => o.type === 'tree')
         for (const o of events.lightningStrike(point.x, point.z, trees)) handleOccurrence(o)
         return true
       }
       case 'blessing': {
         if (!point) return false
+        scene.emitBlessing(point.x, point.z)
+        audio.playEvent('blessing')
         const result = settlement.blessAt(point.x, point.z)
         if (result.saved && result.villager) {
           ui.toast(`🙏 Благословение спасло ${result.villager.name}!`)
@@ -221,9 +250,13 @@ function boot(): void {
   function handleOccurrence(o: EventOccurrence): void {
     const toast = EVENT_TOASTS[o.kind]
     if (toast) ui.toast(toast)
-    if (o.kind === 'wolfKill' && o.villagerId !== undefined) {
-      scene.settlement.killByWolf(o.villagerId)
-      if (o.x !== undefined && o.z !== undefined) scene.spawnSpirit(o.x, o.z)
+    if (o.kind === 'wolvesArrived') audio.playEvent('wolves-arrived')
+    if (o.kind === 'wolfKill') {
+      audio.playEvent('wolf-kill')
+      if (o.villagerId !== undefined) {
+        scene.settlement.killByWolf(o.villagerId)
+        if (o.x !== undefined && o.z !== undefined) scene.spawnSpirit(o.x, o.z)
+      }
     }
     if (o.kind === 'wandererArrived') {
       const angle = Math.random() * Math.PI * 2
@@ -231,6 +264,7 @@ function boot(): void {
     }
     if (o.kind === 'treeIgnited' && o.x !== undefined && o.z !== undefined) {
       ui.toast('🔥 Дерево загорелось')
+      scene.emitTreeFire(o.x, o.z)
     }
   }
 
@@ -357,6 +391,7 @@ function boot(): void {
     if (next !== null) {
       s.epoch = next
       state.epoch = next
+      audio.playEvent('era-up')
       ui.setEra(next)
       ui.toast(next === 2 ? '📖 Новая эпоха: Община! Кап населения 20' : '📖 Новая эпоха: Цивилизация! Кап населения 50')
       return
@@ -369,7 +404,7 @@ function boot(): void {
 
   let last = performance.now()
   function frame(now: number): void {
-    const dt = Math.min(0.1, (now - last) / 1000)
+    const dt = Math.min(0.1, (now - last) / 1000) * QA_SPEED
     last = now
 
     // Intro staging: darkness veil, island rise, flyby, the voice line.
@@ -403,6 +438,24 @@ function boot(): void {
 
       s.tick(dt, { wolvesActive: events.wolvesActive, farmYieldMultiplier: events.farmYieldMultiplier })
       checkEraAndFinale()
+
+      // Event sounds: deaths and completed builds, diffed per frame.
+      if (s.graves.length > lastGraveCount) {
+        lastGraveCount = s.graves.length
+        audio.playEvent('villager-died')
+      }
+      const buildingCount = s.huts.length + s.farms.length + s.workshops
+      if (buildingCount > lastBuildingCount || (s.templeBuilt && !lastTempleBuilt)) {
+        lastBuildingCount = buildingCount
+        lastTempleBuilt = s.templeBuilt
+        audio.playEvent('building-complete')
+      }
+
+      // Music + ambience follow the world state (part 4 §4).
+      const nightNow = isNight
+      audio.setNight(nightNow)
+      audio.setMusic(musicForState(nightNow, false, s.templeBuilt))
+
       scene.setWeather(events.weather)
       scene.syncWorldFx(s.graves, events.wolves, events.fires, s)
       scene.updateVillagers(dt)

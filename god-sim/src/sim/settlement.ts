@@ -6,6 +6,8 @@
  */
 import { SIM_CONFIG, type SimConfig } from './config'
 import { popCap } from './era'
+import { DAY_LENGTH_SECONDS } from './growth'
+import { grantEffectXp, totalXp, villagerCard, type VillagerCardData } from './skills'
 import {
   createVillager,
   stepVillager,
@@ -72,7 +74,18 @@ export interface SettlementSnapshot {
 let nextVillagerId = 1
 let nextSiteId = 1
 
-const FIRST_NAMES = ['Айна', 'Борис', 'Вера', 'Глеб', 'Дарья', 'Егор', 'Жанна', 'Зорян', 'Искра', 'Кедр']
+/** Имена при рождении/приходе; хватает на кап населения (50). */
+const FIRST_NAMES = [
+  'Айна', 'Борис', 'Вера', 'Глеб', 'Дарья', 'Егор', 'Жанна', 'Зорян', 'Искра', 'Кедр',
+  'Лада', 'Мирон', 'Нева', 'Олег', 'Пелагея', 'Ратмир', 'Светозар', 'Тамара', 'Устин', 'Ярина',
+  'Весна', 'Гром', 'Дана', 'Елисей', 'Ждана', 'Заря', 'Илья', 'Купава', 'Любим', 'Мстислав',
+  'Надежда', 'Ося', 'Прасковья', 'Родион', 'Снежана', 'Тихон', 'Услада', 'Хорса', 'Цветан', 'Чеслава',
+  'Шумер', 'Эрин', 'Юна', 'Яромир', 'Агния', 'Боян', 'Влада', 'Горазд', 'Драгоша', 'Есения',
+]
+
+function nameFor(id: number): string {
+  return FIRST_NAMES[(id - 1) % FIRST_NAMES.length] ?? 'Житель'
+}
 
 export class Settlement {
   readonly villagers: Villager[] = []
@@ -105,11 +118,12 @@ export class Settlement {
     this.rng = options.rng ?? Math.random
   }
 
-  /** Первые два жителя — их ставит игрок (spec §2). */
+  /** Первые два жителя — их ставит игрок (spec §2). Взрослые работники. */
   placeFirstVillagers(x: number, z: number): Villager[] {
     const placed: Villager[] = []
     for (let i = 0; i < 2; i += 1) {
-      const v = createVillager(nextVillagerId, FIRST_NAMES[(nextVillagerId - 1) % FIRST_NAMES.length] ?? 'Житель', x + i * 1.2, z, (nextVillagerId - 1) % 4)
+      const v = createVillager(nextVillagerId, nameFor(nextVillagerId), x + i * 1.2, z, (nextVillagerId - 1) % 4)
+      v.age = this.adultAge()
       nextVillagerId += 1
       this.villagers.push(v)
       placed.push(v)
@@ -117,11 +131,34 @@ export class Settlement {
     return placed
   }
 
-  spawnVillager(x: number, z: number): Villager {
-    const v = createVillager(nextVillagerId, FIRST_NAMES[(nextVillagerId - 1) % FIRST_NAMES.length] ?? 'Житель', x, z, (nextVillagerId - 1) % 4)
+  /** Новый житель: по умолчанию взрослый (странник, стресс-сцена);
+   * рождения передают возраст 0 — ребёнок в масштабе модели. */
+  spawnVillager(x: number, z: number, ageSeconds?: number): Villager {
+    const v = createVillager(nextVillagerId, nameFor(nextVillagerId), x, z, (nextVillagerId - 1) % 4)
+    v.age = ageSeconds ?? this.adultAge()
     nextVillagerId += 1
     this.villagers.push(v)
     return v
+  }
+
+  /** Возраст взрослого работника: детство уже позади. */
+  private adultAge(): number {
+    return this.config.growth.childDays * DAY_LENGTH_SECONDS
+  }
+
+  /** Данные карточки по тапу: null — мимо всех жителей. */
+  cardAt(x: number, z: number, radius: number): VillagerCardData | null {
+    let best: Villager | null = null
+    let bestD = radius
+    for (const v of this.villagers) {
+      const d = Math.hypot(v.x - x, v.z - z)
+      if (d <= bestD) {
+        best = v
+        bestD = d
+      }
+    }
+    if (!best) return null
+    return villagerCard(best, this.epoch, this.config, this.villageMaster()?.id === best.id)
   }
 
   /** Player-facing blueprint placement; one site at a time. Wood is
@@ -176,7 +213,10 @@ export class Settlement {
     const world = this.worldView(env)
     const applied: SimEffect[] = []
     for (const v of this.villagers) {
-      applied.push(...stepVillager(v, world, dt))
+      const effects = stepVillager(v, world, dt)
+      // Опыт — только от реально выполненной работы: применённых эффектов.
+      for (const e of effects) grantEffectXp(v, e, this.config)
+      applied.push(...effects)
     }
     for (const e of applied) this.apply(e)
   }
@@ -342,6 +382,20 @@ export class Settlement {
     return Math.min(popCap(this.epoch, this.config), this.config.limits.maxVillagers)
   }
 
+  /** Мастер поселения — житель с наибольшим суммарным опытом. */
+  villageMaster(): Villager | null {
+    let best: Villager | null = null
+    let bestXp = 0
+    for (const v of this.villagers) {
+      const xp = totalXp(v.xp)
+      if (xp > bestXp) {
+        best = v
+        bestXp = xp
+      }
+    }
+    return best
+  }
+
   private tickBirths(dt: number): void {
     const b = this.config.birth
     if (this.villagers.length >= Math.min(b.hutCapacity * this.huts.length, this.currentPopCap())) return
@@ -355,7 +409,8 @@ export class Settlement {
     this.birthTimer = 0
     this.resources.food -= b.foodCost
     const anchor = this.huts[0] ?? this.stockpile
-    this.spawnVillager(anchor.x + 1, anchor.z + 1)
+    // Рождение — ребёнок: растёт до работника childDays игровых дней.
+    this.spawnVillager(anchor.x + 1, anchor.z + 1, 0)
   }
 
   /** The WorldView the villager FSM reads. */

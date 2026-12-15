@@ -281,6 +281,51 @@ body {
   font-size: 14px;
 }
 
+/* Карточка жителя (правка владельца 15.12): тап по жителю открывает
+ * имя, возраст, роль, уровень, настроение; мастер поселения — золото. */
+.villager-card {
+  position: absolute;
+  top: 48px;
+  right: 8px;
+  width: 220px;
+  background: rgba(16, 20, 48, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  padding: 14px 16px 12px;
+  font-size: 14px;
+  z-index: 12;
+}
+
+.villager-card--master {
+  border-color: #c9a44a;
+  box-shadow: 0 0 14px rgba(201, 164, 74, 0.55);
+}
+
+.villager-card__name {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffe8b0;
+  margin-bottom: 6px;
+}
+
+.villager-card__row {
+  opacity: 0.9;
+  line-height: 1.6;
+}
+
+.villager-card__close {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  border: none;
+  background: none;
+  color: #fff;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
 /* FPS stress page report (stress.html). */
 #fps-report {
   position: fixed;

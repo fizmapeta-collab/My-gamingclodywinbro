@@ -7,6 +7,7 @@ import { DAY_LENGTH_SECONDS, dayPhase } from './sky'
 import type { GameState } from './gameState'
 import type { ToolId } from './touchControls'
 import { GOD_POWERS, type GodPowerId } from '../sim/powers'
+import { BRANCH_LABELS, LEVEL_LABELS, type VillagerCardData } from '../sim/skills'
 import type { SimConfig } from '../sim/config'
 import startIconUrl from '../assets/generated/game-icon.png?url'
 
@@ -37,6 +38,8 @@ export interface UiHandles {
   setEra(epoch: number): void
   /** Финальная сцена Великого храма (once, then free play). */
   showFinale(): void
+  /** Карточка жителя по тапу; null закрывает карточку. */
+  showVillagerCard(data: VillagerCardData | null): void
   /** «Голос с неба» — the intro voice line subtitle. */
   setIntroSubtitle(text: string | null): void
   /** Intro darkness veil, 0..1 (1 = screen fully dark). */
@@ -167,6 +170,17 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: Sim
   const toastEl = el('div', 'toast hidden')
   let toastTimer: number | null = null
 
+  // Карточка жителя: имя, возраст, роль, уровень, настроение; мастер
+  // поселения — золотая рамка (правка владельца 15.12).
+  const cardEl = el('div', 'villager-card hidden')
+  const cardClose = el('button', 'villager-card__close', '×')
+  cardClose.type = 'button'
+  cardClose.setAttribute('aria-label', 'Закрыть карточку')
+  cardClose.addEventListener('click', () => cardEl.classList.add('hidden'))
+  const cardName = el('div', 'villager-card__name')
+  const cardBody = el('div', 'villager-card__rows')
+  cardEl.append(cardClose, cardName, cardBody)
+
   // Error overlay (WebGL unavailable etc.) — replace all content.
   const errorOverlay = el('div', 'overlay hidden')
   const errorBox = el('div', 'panel')
@@ -193,7 +207,7 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: Sim
   const vignette = el('div', undefined)
   vignette.id = 'vignette'
 
-  root.append(introDarkness, vignette, hud, pauseBtn, toolbar, powersBar, buildBar, introSubtitle, toastEl, pauseOverlay, startOverlay, finaleOverlay, errorOverlay)
+  root.append(introDarkness, vignette, hud, pauseBtn, toolbar, powersBar, buildBar, introSubtitle, toastEl, cardEl, pauseOverlay, startOverlay, finaleOverlay, errorOverlay)
 
   return {
     updateHud(state: GameState): void {
@@ -238,6 +252,24 @@ export function createUi(root: HTMLElement, callbacks: UiCallbacks, config?: Sim
     },
     showFinale(): void {
       finaleOverlay.classList.remove('hidden')
+    },
+    showVillagerCard(data: VillagerCardData | null): void {
+      if (!data) {
+        cardEl.classList.add('hidden')
+        return
+      }
+      cardName.textContent = data.name
+      const stageLabel = data.stage === 'child' ? 'ребёнок' : data.stage === 'elder' ? 'старик' : 'взрослый'
+      const rows = [
+        `Возраст: ${data.ageDays} дн. (${stageLabel})`,
+        `Роль: ${BRANCH_LABELS[data.branch]}`,
+        `Уровень: ${LEVEL_LABELS[data.level]}`,
+        `Настроение: ${data.mood}`,
+      ]
+      cardBody.replaceChildren(...rows.map((text) => el('div', 'villager-card__row', text)))
+      // Мастер поселения — золотая рамка карточки.
+      cardEl.classList.toggle('villager-card--master', data.isVillageMaster)
+      cardEl.classList.remove('hidden')
     },
     setIntroSubtitle(text: string | null): void {
       introSubtitle.textContent = text ?? ''

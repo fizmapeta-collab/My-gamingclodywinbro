@@ -1,9 +1,12 @@
 /**
- * Copied unchanged from god-sim/src/engine (`animation.ts`) into
+ * Copied from god-sim/src/engine (`animation.ts`) into
  * fps-shooter/src/engine as part of the fps-shooter scaffold
  * (spec art_08v4uNOl, Этап-0).
  * origin: fizmapeta-collab/My-gamingclodywinbro src/world/animation.ts (main@38c4fed)
  *   → god-sim/src/engine/animation.ts (main@8112ca5)
+ *   → fps-shooter/src/engine/animation.ts
+ * Modified here: crossFadeFrom uses warp=false — viewmodel one-shot clips
+ * have heterogeneous durations and must not be time-warped.
  */
 import * as THREE from 'three'
 
@@ -62,6 +65,17 @@ export class AnimationStateMachine {
     return this.currentName
   }
 
+  /** QA/debug: the current action's local time and effective timeScale. */
+  get actionDebug(): { time: number; timeScale: number; enabled: boolean; paused: boolean } | null {
+    if (!this.current) return null
+    return {
+      time: this.current.time,
+      timeScale: this.current.timeScale,
+      enabled: this.current.enabled,
+      paused: this.current.paused,
+    }
+  }
+
   has(state: AnimationStateName): boolean {
     return this.states.has(state)
   }
@@ -79,7 +93,10 @@ export class AnimationStateMachine {
     next.reset()
 
     if (this.current && this.current !== next) {
-      next.crossFadeFrom(this.current, spec.options.fadeIn, true)
+      // warp=false: warping rescales the action's timeScale by the clip-
+      // duration ratio, which freezes one-shot viewmodel clips crossfaded
+      // from the short hip hold clip.
+      next.crossFadeFrom(this.current, spec.options.fadeIn, false)
     }
     next.play()
     this.current = next

@@ -18,7 +18,7 @@ export interface ViewmodelParts {
 function part(group: THREE.Group, painted: Map<string, THREE.Mesh>, name: string, w: number, h: number, d: number, x: number, y: number, z: number): void {
   // Unlit on purpose: a viewmodel rides the camera and often faces away
   // from the sun — fullbright paint keeps the equipped skin readable.
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: 0xffffff }))
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }))
   mesh.position.set(x, y, z)
   mesh.name = name
   group.add(mesh)

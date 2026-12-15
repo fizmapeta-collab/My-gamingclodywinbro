@@ -596,6 +596,26 @@ function boot(): void {
       console.error('Загрузка «Штурм» не удалась:', error)
       throw error
     })
+  // Persist on exit (the reload-survival contract).
+  window.addEventListener('pagehide', persist)
+  if (saved?.player) {
+    player = { ...player, x: saved.player.x, z: saved.player.z, look: { ...player.look, yaw: saved.player.yaw, pitch: saved.player.pitch } }
+    const savedWeapon = WEAPON_ORDER[saved.weapon]
+    if (savedWeapon) weapon = { ...createWeaponState(savedWeapon), ammo: saved.ammo }
+  }
+
+  // QA hook: ?map=town&x=..&z=..&yaw=.. boots straight into a match at a
+  // fixed pose — deterministic map screenshots from any vantage point.
+  const qa = new URLSearchParams(window.location.search)
+  const qaMap = qa.get('map')
+  if (qaMap && qaMap in MAPS) {
+    startMatch(qaMap as MapId)
+    const qx = Number(qa.get('x'))
+    const qz = Number(qa.get('z'))
+    const qyaw = Number(qa.get('yaw'))
+    if (Number.isFinite(qx) && Number.isFinite(qz)) player = { ...player, x: qx, z: qz }
+    if (Number.isFinite(qyaw)) player = { ...player, look: { ...player.look, yaw: qyaw } }
+  }
 }
 
 try {

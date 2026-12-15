@@ -278,6 +278,7 @@ export function createUi(parent: HTMLElement): UiLayer {
     pause.classList.add('hidden')
     end.classList.add('hidden')
   }
+  show('menu')
 
   return {
     root,

@@ -61,6 +61,19 @@ export function tryFire(state: WeaponState, _now: number): WeaponState | null {
   }
 }
 
+/**
+ * Attempts one attack: firearms route into tryFire (spends ammo), the
+ * knife swings on cooldown without ever being dry. Pure.
+ */
+export function tryAttack(state: WeaponState, now: number): WeaponState | null {
+  const spec = WEAPONS[state.id]
+  if (spec.magazineSize === 0) {
+    if (state.reloading || state.cooldown > 0) return null
+    return { ...state, cooldown: spec.fireInterval }
+  }
+  return tryFire(state, now)
+}
+
 /** Starts a reload; no-op for the knife or a full magazine. Pure. */
 export function startReload(state: WeaponState, now: number): WeaponState {
   const spec = WEAPONS[state.id]

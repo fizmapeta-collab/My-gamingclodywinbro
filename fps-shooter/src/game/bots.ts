@@ -16,6 +16,28 @@ export interface DummyBot {
   homeZ: number
   radius: number
   speed: number
+  /** Current hit points; 0 while waiting for respawn. */
+  health: number
+}
+
+/** Bots respawn this long after dying. */
+export const RESPAWN_SECONDS = 3
+export const BOT_MAX_HEALTH = 100
+
+/**
+ * Applies damage; returns true when this hit killed the bot. Mutates the
+ * bot's health only — visibility/respawn stays with the game loop.
+ */
+export function damageBot(bot: DummyBot, amount: number): boolean {
+  if (bot.health <= 0) return false
+  bot.health = Math.max(0, bot.health - amount)
+  return bot.health === 0
+}
+
+/** Resets health and shows the bot again. */
+export function reviveBot(bot: DummyBot): void {
+  bot.health = BOT_MAX_HEALTH
+  bot.root.visible = true
 }
 
 /** Bots patrol on a circle around their home point. Pure position math. */
@@ -67,11 +89,13 @@ export function createDummyBot(ramp: THREE.DataTexture, homeX: number, homeZ: nu
     homeZ,
     radius: 2 + (i % 4),
     speed: 0.4 + (i % 5) * 0.12,
+    health: BOT_MAX_HEALTH,
   }
 }
 
 /** Advances the patrol and applies the walk pose. Mutates the bot's scene graph. */
 export function tickBot(bot: DummyBot, dt: number): void {
+  if (bot.health <= 0) return
   bot.phase += bot.speed * dt
   const pos = botPosition(bot)
   bot.root.position.set(pos.x, 0, pos.z)

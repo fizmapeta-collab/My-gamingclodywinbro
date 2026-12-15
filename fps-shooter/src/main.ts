@@ -1,10 +1,10 @@
 /**
  * «Штурм» entry point (spec art_08v4uNOl, Этап-3): boots the renderer and
  * wires the full game flow — menu (map select, difficulty, shop,
- * settings), the match loop with team scores and respawns, the hit-scan
- * glue against the rigged soldier bots (Этап-2), the skin viewmodels and
- * persistence. The side-effect shell — DOM wiring and the frame loop —
- * lives here; all game math stays in the pure modules.
+ * settings), the match loop with team scores and respawns, the weapon
+ * pipeline (animated viewmodels, ballistics, hitbox-pool hit-scan, ADS,
+ * particles) and persistence. The side-effect shell — DOM wiring and the
+ * frame loop — lives here; all game math stays in the pure modules.
  */
 
 import * as THREE from 'three'
@@ -12,14 +12,13 @@ import { createRampTexture, applySkyFog } from './engine/celShading'
 import { selectPerfProfile, cappedDpr } from './engine/perfProfile'
 import { createSceneComposer, type SceneComposer } from './engine/postprocessing'
 import { AudioManager } from './engine/audio'
+import { ParticlePool, PooledPoints, spawnMuzzleFlash, spawnImpact } from './engine/particles'
 import { buildMap, bravoSpawns, MAPS, MAP_ORDER, type BuiltMap, type MapId } from './game/maps'
 import { createDummyBot, tickBot, type DummyBot } from './game/bots'
 import {
   createSoldierBot,
   tickSoldierBot,
   damageSoldierBot,
-  pickSoldierBot,
-  WEAPON_DAMAGE,
   type SoldierBot,
 } from './game/soldier'
 import { DIFFICULTIES } from './game/difficulty'
@@ -28,15 +27,14 @@ import { createPlayerState, tickPlayer, jump, setCrouch } from './game/player'
 import { updateCamera, EYE_HEIGHT } from './game/fpsCamera'
 import { FpsTouchController, zoneForPointer } from './game/touchControls'
 import {
-  createWeaponState,
-  tickWeapon,
-  tryFire,
-  startReload,
-  nextWeapon,
-  WEAPONS,
-  WEAPON_ORDER,
+  createWeaponState, tickWeapon, tryAttack, startReload, nextWeapon, WEAPONS, WEAPON_ORDER,
   type WeaponId,
 } from './game/weapons'
+import {
+  spreadAngle, computeDamage, applyRecoil, targetFov, deviateDirection, meleeRange, BALLISTICS,
+} from './game/ballistics'
+import { createHitboxPool, syncHitboxes, hitscan, type HitboxPool, type HitboxTarget } from './game/hitboxes'
+import { createViewModel, type ViewModel, type ViewModelStateName } from './game/viewmodels'
 import {
   createMatch,
   registerKill,
@@ -53,21 +51,28 @@ import {
   openCase,
   skinById,
 } from './game/shop'
-import { buildViewmodel, type ViewmodelParts } from './game/viewmodel'
 import { loadAssets, SOLDIER_MODEL_FILES } from './game/assetRegistry'
 import { createUi } from './game/ui'
 import { FpsSaveManager, createProfile, type ProfileSave } from './game/save'
 
 const ENEMY_COUNT = 4
 const TEAMMATE_COUNT = 4
-const MAX_SHOT_DISTANCE = 120
-/** Head sphere for headshot detection — above the chest hit sphere. */
-const HEAD_HIT_HEIGHT = 1.62
-const HEAD_HIT_RADIUS = 0.32
+const PARTICLE_CAPACITY = 512
 
 /** Rigged enemy: a stage-2 soldier plus its match-respawn bookkeeping. */
 interface EnemyBot extends SoldierBot {
   index: number
+}
+
+/** QA capture handle: deterministic viewmodel/step control (see frame). */
+declare global {
+  interface Window {
+    __sturm?: {
+      vm(): { state: string; busy: boolean; time: number } | null
+      play(state: ViewModelStateName): void
+      step(n?: number): void
+    }
+  }
 }
 
 function boot(): void {
@@ -109,6 +114,17 @@ function boot(): void {
   // Difficulty name ('rookie') predates the AI stage's 'novice' — same tier.
   const diffProfile = DIFFICULTIES[inv.difficulty === 'rookie' ? 'novice' : inv.difficulty]
 
+  // ── Weapon systems: pooled particles + the hitbox pool (never rendered) ──
+  // The pool covers every combatant: enemies first (their indices are the
+  // kill targets), then teammates. Teammates block shots but take no damage.
+  const hitboxes: HitboxPool = createHitboxPool(ENEMY_COUNT + TEAMMATE_COUNT)
+  const particles = new ParticlePool(PARTICLE_CAPACITY)
+  scene.add(new PooledPoints(particles).points)
+  const rng = Math.random
+  const muzzleWorld = new THREE.Vector3()
+  const camDir = new THREE.Vector3()
+  const shotDir = new THREE.Vector3()
+
   // ── Battle state (rebuilt per match) ──
   let map: BuiltMap | null = null
   let player = createPlayerState()
@@ -117,10 +133,9 @@ function boot(): void {
   let match: MatchState = createMatch(ENEMY_COUNT)
   let enemies: EnemyBot[] = []
   let teammates: DummyBot[] = []
-  let viewmodel: ViewmodelParts | null = null
+  let viewModel: ViewModel | null = null
   let paused = false
   let inBattle = false
-  const raycaster = new THREE.Raycaster()
   let stepDistance = 0
   let templates: Awaited<ReturnType<typeof loadAssets>>['models'] extends Map<string, infer V> ? V[] : never[] = []
   let donorClips: THREE.AnimationClip[] = []
@@ -135,7 +150,7 @@ function boot(): void {
     teammates = []
   }
 
-  function reviveBot(bot: EnemyBot): void {
+  function reviveEnemy(bot: EnemyBot): void {
     // Respawn: back to full health at the bot's own spawn marker.
     bot.dead = false
     bot.hp = bot.maxHp
@@ -151,27 +166,30 @@ function boot(): void {
     map = buildMap(scene, ramp, def)
 
     // Enemy team on the mirrored spawns: rigged stage-2 soldiers.
-    const bravo = bravoSpawns(def)
-    enemies = bravo.slice(0, ENEMY_COUNT).map(([x, z], index) => {
-      const template = templates[index % Math.max(1, templates.length)]
-      if (!template) throw new Error('Модели бойцов не загрузились')
-      const bot = createSoldierBot(template, donorClips, ramp, index, { x, z }, diffProfile)
-      scene.add(bot.root)
-      return { ...bot, index }
-    })
-    // Teammates hold the player's side (visual stand-ins until allied AI).
-    const alpha = def.alphaSpawns
-    teammates = alpha.slice(1, 1 + TEAMMATE_COUNT).map(([x, z], i) => {
-      const bot = createDummyBot(ramp, x, z, 100 + i)
-      scene.add(bot.root)
-      return bot
-    })
+    // ?nobots (QA capture): skip the bots, keep the map and match timers.
+    if (!qaParams.nobots) {
+      const bravo = bravoSpawns(def)
+      enemies = bravo.slice(0, ENEMY_COUNT).map(([x, z], index) => {
+        const template = templates[index % Math.max(1, templates.length)]
+        if (!template) throw new Error('Модели бойцов не загрузились')
+        const bot = createSoldierBot(template, donorClips, ramp, index, { x, z }, diffProfile)
+        scene.add(bot.root)
+        return { ...bot, index }
+      })
+      // Teammates hold the player's side (visual stand-ins until allied AI).
+      const alpha = def.alphaSpawns
+      teammates = alpha.slice(1, 1 + TEAMMATE_COUNT).map(([x, z], i) => {
+        const bot = createDummyBot(ramp, x, z, 100 + i)
+        scene.add(bot.root)
+        return bot
+      })
+    }
 
-    const [px, pz] = alpha[0] as [number, number]
+    const [px, pz] = def.alphaSpawns[0] as [number, number]
     player = { ...createPlayerState(px, pz), look: { ...player.look } }
     vitals = createVitals()
     match = createMatch(ENEMY_COUNT)
-    weapon = createWeaponState(weapon.id)
+    weapon = createWeaponState(qaParams.weapon ?? weapon.id)
     equipViewmodel()
     paused = false
     ended = false
@@ -181,11 +199,11 @@ function boot(): void {
   }
 
   function equipViewmodel(): void {
-    if (viewmodel) camera.remove(viewmodel.group)
+    viewModel?.dispose()
     const skin = equippedSkinFor(inv, weapon.id)
-    viewmodel = buildViewmodel(weapon.id, skin)
-    viewmodel.group.position.set(0.28, -0.3, -0.55)
-    camera.add(viewmodel.group)
+    viewModel = createViewModel(weapon.id, ramp, skin)
+    camera.add(viewModel.group)
+    viewModel.play('draw')
   }
 
   function persist(): void {
@@ -356,7 +374,9 @@ function boot(): void {
   ui.buttons.aim.addEventListener('pointerdown', press(() => ui.buttons.aim.classList.add('active')))
   ui.buttons.aim.addEventListener('pointerup', () => ui.buttons.aim.classList.remove('active'))
   ui.buttons.reload.addEventListener('pointerdown', press(() => {
-    weapon = startReload(weapon, performance.now() / 1000)
+    const wasReloading = weapon.reloading
+    weapon = startReload(weapon, simNowSec)
+    if (!wasReloading && weapon.reloading) viewModel?.play('reload')
     audio.play('reload')
   }))
   ui.buttons.jump.addEventListener('pointerdown', press(() => {
@@ -371,7 +391,7 @@ function boot(): void {
     ui.buttons.crouch.classList.remove('active')
   })
   ui.buttons.nextWeapon.addEventListener('pointerdown', press(() => {
-    weapon = nextWeapon(weapon, performance.now() / 1000)
+    weapon = nextWeapon(weapon, simNowSec)
     equipViewmodel()
     audio.play('weapon-switch')
   }))
@@ -406,44 +426,83 @@ function boot(): void {
   sun.shadow.mapSize.set(1024, 1024)
   scene.add(sun)
   scene.add(new THREE.AmbientLight(0x40485f, 1.2))
+  // Fill light riding with the camera: the viewmodel is a camera child, so
+  // the sun can hit it edge-on and leave the silhouette unreadable.
+  const vmFill = new THREE.PointLight(0xfff2dd, 0.9, 3)
+  vmFill.position.set(0.1, 0.3, -0.1)
+  camera.add(vmFill)
 
-  // ── Provisional hit-scan: center-screen ray vs soldier hit spheres ──
+  // ── Weapon shot: ballistics through the hitbox pool (never map geometry) ──
   function fireShot(): void {
-    const shot = tryFire(weapon, performance.now() / 1000)
-    if (!shot) return
-    weapon = shot
+    const attack = tryAttack(weapon, simNowSec)
+    if (!attack) return
+    weapon = attack
     audio.play('attack')
-    if (!map) return
-    camera.getWorldDirection(raycaster.ray.direction)
-    raycaster.ray.origin.set(camera.position.x, camera.position.y, camera.position.z)
-    const origin = { x: camera.position.x, y: camera.position.y, z: camera.position.z }
-    const dir = { x: raycaster.ray.direction.x, y: raycaster.ray.direction.y, z: raycaster.ray.direction.z }
-    const picked = pickSoldierBot(enemies, origin, dir, MAX_SHOT_DISTANCE)
-    // Recover the enriched bot (with its match index) by identity.
-    const target = picked ? enemies.find((b) => b.id === picked.id) : undefined
-    if (!target) return
-    // Headshot: closest approach of the ray to the bot's head sphere.
-    const hx = target.pos.x - origin.x
-    const hy = HEAD_HIT_HEIGHT - origin.y
-    const hz = target.pos.z - origin.z
-    const t = hx * dir.x + hy * dir.y + hz * dir.z
-    const dx = hx - t * dir.x
-    const dy = hy - t * dir.y
-    const dz = hz - t * dir.z
-    const headshot = t >= 0 && dx * dx + dy * dy + dz * dz <= HEAD_HIT_RADIUS * HEAD_HIT_RADIUS
-    if (damageSoldierBot(target, WEAPON_DAMAGE[weapon.id])) {
-      match = registerKill(match, 'alpha', headshot, true)
-      match = registerBotDeath(match, target.index)
-      audio.play(headshot ? 'headshot' : 'hit')
+    if (!map || !viewModel) return
+    if (weapon.id !== 'knife') {
+      // Muzzle flash at the viewmodel muzzle; the shot itself is a ray.
+      scene.updateMatrixWorld()
+      viewModel.muzzle.getWorldPosition(muzzleWorld)
+      camera.getWorldDirection(camDir)
+      spawnMuzzleFlash(particles, muzzleWorld, camDir, rng)
+    } else {
+      viewModel.play('attack')
     }
+    const aiming = ui.buttons.aim.classList.contains('active')
+    camera.getWorldDirection(camDir)
+    // Spread cone widens from the hip, tightens in ADS.
+    const deviated = weapon.id === 'knife'
+      ? camDir.clone()
+      : deviateDirection(camDir, spreadAngle(weapon.id, aiming), rng)
+    shotDir.set(deviated.x, deviated.y, deviated.z)
+    const range = weapon.id === 'knife' ? meleeRange('knife') : BALLISTICS[weapon.id].range
+    const hit = hitscan(hitboxes, camera.position, shotDir, range)
+    if (hit) {
+      spawnImpact(particles, hit.point, rng)
+      const isHead = hit.part === 'head'
+      if (hit.botIndex < enemies.length) {
+        const target = enemies[hit.botIndex] as EnemyBot
+        const killed = damageSoldierBot(target, computeDamage(weapon.id, isHead))
+        if (killed) {
+          match = registerKill(match, 'alpha', isHead, true)
+          match = registerBotDeath(match, target.index)
+          audio.play(isHead ? 'headshot' : 'hit')
+        }
+      }
+      // Teammate hits block the shot and spark but cause no friendly fire.
+    }
+    if (weapon.id !== 'knife') {
+      // Recoil: pitch kick up, clamped by the look limit.
+      player = { ...player, look: applyRecoil(player.look, weapon.id) }
+    }
+  }
+
+  /** Hitbox targets in pool order: enemies first, then teammates. */
+  function hitboxTargets(): HitboxTarget[] {
+    return [
+      ...enemies.map((e) => ({ root: e.root, alive: !e.dead })),
+      ...teammates.map((t) => ({ root: t.root, alive: t.health > 0 })),
+    ]
   }
 
   // ── Frame loop ──
   let ended = false
   let last = performance.now()
+  // QA capture modes: ?fixedstep advances the sim exactly one step per
+  // rendered frame no matter how rarely the compositor runs; ?paused stops
+  // the automatic loops entirely and steps via the __sturm handle — that
+  // lets an occluded-tab capture walk an animation deterministically.
+  const fixedStep = qaParams.fixedStep
+  const pausedCapture = qaParams.pausedCapture
+  let simNowSec = last / 1000
   function frame(now: number): void {
-    const dt = Math.min(0.1, (now - last) / 1000)
+    // Clamp the floor at 0: the first rAF timestamp can predate the boot
+    // performance.now(), and a negative dt permanently pauses one-shot
+    // animations (three.js pauses LoopOnce actions driven backwards).
+    const dt = fixedStep || pausedCapture ? 1 / 60 : Math.max(0, Math.min(0.1, (now - last) / 1000))
     last = now
+    if (fixedStep || pausedCapture) simNowSec += dt
+    else simNowSec = now / 1000
 
     if (inBattle && !paused && !ended) {
       const sens = inv.sensitivity
@@ -454,7 +513,7 @@ function boot(): void {
         map ? map.colliders : [],
         map ? map.def.size : 40,
       )
-      weapon = tickWeapon(weapon, dt, now / 1000)
+      weapon = tickWeapon(weapon, dt, simNowSec)
 
       // Match timers; bot respawn expiry revives the fallen soldier.
       const respawnBefore = [...match.botRespawnIn]
@@ -464,7 +523,7 @@ function boot(): void {
         if (left === null && respawnBefore[i] !== null) {
           const bot = enemies[i]
           if (bot) {
-            reviveBot(bot)
+            reviveEnemy(bot)
             audio.play('respawn')
           }
         }
@@ -499,9 +558,22 @@ function boot(): void {
       }
       // Teammates: visual stand-ins until allied AI lands.
       for (const mate of teammates) tickBot(mate, dt)
+      syncHitboxes(hitboxes, hitboxTargets())
 
       const held = ui.buttons.fire.classList.contains('active') && playerAlive
       if (held) fireShot()
+
+      // Viewmodel: hold the aim pose while the aim button is down, otherwise
+      // return to hip; one-shots (draw/reload/attack) run to the end first.
+      const aiming = ui.buttons.aim.classList.contains('active') && playerAlive
+      viewModel?.update(dt)
+      if (viewModel && !viewModel.busy()) viewModel.play(aiming ? 'aim' : 'hip')
+      // Sniper ADS zoom: ease the FOV toward the weapon's target.
+      const fov = targetFov(weapon.id, aiming)
+      if (Math.abs(camera.fov - fov) > 0.01) {
+        camera.fov += (fov - camera.fov) * Math.min(1, dt * 10)
+        camera.updateProjectionMatrix()
+      }
 
       // Footsteps while grounded and moving.
       const stick = touch.moveStick()
@@ -541,13 +613,35 @@ function boot(): void {
     updateCamera(camera, player.look, player.x, player.z)
     const eye = EYE_HEIGHT - (player.crouching ? 0.6 : 0) + player.y
     camera.position.y = match.playerRespawnIn !== null ? eye * 0.3 : eye
-    if (viewmodel) {
-      viewmodel.group.visible = !ended && match.playerRespawnIn === null
-      viewmodel.group.rotation.x = Math.sin(now / 700) * 0.01
+    if (viewModel) {
+      viewModel.group.visible = !ended && match.playerRespawnIn === null
     }
 
     composer.render()
+    if (!pausedCapture) requestAnimationFrame(frame)
+  }
+  if (!pausedCapture) {
     requestAnimationFrame(frame)
+
+    // rAF stalls when the compositor stops producing frames — an occluded
+    // tab here, an overlay/pause state on mobile. A capped setTimeout
+    // fallback keeps the sim ticking; the wall-clock guard prevents
+    // double-ticks when rAF is alive.
+    setInterval(() => {
+      const now = performance.now()
+      if (now - last > 250) frame(now)
+    }, 50)
+  } else {
+    // ?paused capture mode: render exactly n fixed sim steps on demand.
+    window.__sturm = {
+      vm: () => viewModel
+        ? { state: String(viewModel.machine.state), busy: viewModel.busy(), time: performance.now() }
+        : null,
+      play: (s) => viewModel?.play(s),
+      step: (n = 1) => {
+        for (let i = 0; i < n; i += 1) frame(performance.now())
+      },
+    }
   }
 
   // ── Assets first: the game would rather not boot than boot half-dressed ──
@@ -576,19 +670,11 @@ function boot(): void {
         if (savedWeapon) weapon = { ...createWeaponState(savedWeapon), ammo: saved.ammo }
       }
 
-      // QA hook: deterministic captures (?map=town&x=&z=&y=&yaw=).
-      const params = new URLSearchParams(window.location.search)
-      const qmap = params.get('map')
-      if (qmap && qmap in MAPS) {
-        const qx = Number(params.get('x'))
-        const qz = Number(params.get('z'))
-        const qy = Number(params.get('y'))
-        const qyaw = Number(params.get('yaw'))
-        startMatch(qmap as MapId)
-        if (Number.isFinite(qx) && Number.isFinite(qz)) player = { ...player, x: qx, z: qz }
-        if (Number.isFinite(qy) && qy > 0) player = { ...player, y: qy }
-        if (Number.isFinite(qyaw)) player = { ...player, look: { ...player.look, yaw: qyaw } }
-      }
+      // QA hook: ?map=town&x=&z=&y=&yaw= boots straight into a match
+      // at a fixed pose — deterministic map screenshots from any vantage
+      // point; ?weapon= picks the equipped weapon for viewmodel captures.
+      if (qaParams.mapId) startMatch(qaParams.mapId)
+      applyQaPose()
     })
     .catch((error: unknown) => {
       // A boot failure must be visible — a dead page with a live menu is
@@ -604,21 +690,53 @@ function boot(): void {
     if (savedWeapon) weapon = { ...createWeaponState(savedWeapon), ammo: saved.ammo }
   }
 
-  // QA hook: ?map=town&x=..&z=..&y=..&yaw=.. boots straight into a match
-  // at a fixed pose — deterministic map screenshots from any vantage point.
-  const qa = new URLSearchParams(window.location.search)
-  const qaMap = qa.get('map')
-  if (qaMap && qaMap in MAPS) {
-    startMatch(qaMap as MapId)
-    const qx = Number(qa.get('x'))
-    const qz = Number(qa.get('z'))
-    const qy = Number(qa.get('y'))
-    const qyaw = Number(qa.get('yaw'))
-    if (Number.isFinite(qx) && Number.isFinite(qz)) player = { ...player, x: qx, z: qz }
-    if (Number.isFinite(qy) && qy > 0) player = { ...player, y: qy }
-    if (Number.isFinite(qyaw)) player = { ...player, look: { ...player.look, yaw: qyaw } }
+  // QA hook (same params, for the rare boot path that skips loadAssets):
+  // ?map=town&x=..&z=..&y=..&yaw=..&weapon=..&nobots=1.
+  if (qaParams.mapId) {
+    startMatch(qaParams.mapId)
+    applyQaPose()
+  }
+
+  /** Applies the ?x/?z/?y/?yaw pose override right after a QA match starts. */
+  function applyQaPose(): void {
+    if (qaParams.x !== null) player.x = qaParams.x
+    if (qaParams.z !== null) player.z = qaParams.z
+    if (qaParams.y !== null && qaParams.y > 0) player.y = qaParams.y
+    if (qaParams.yaw !== null) player.look.yaw = qaParams.yaw
   }
 }
+
+/** QA URL params, parsed once (see the capture hooks in boot). */
+const qaParams = new (class {
+  readonly mapId: MapId | null
+  readonly weapon: WeaponId | null
+  readonly nobots: boolean
+  readonly fixedStep: boolean
+  readonly pausedCapture: boolean
+  readonly x: number | null
+  readonly z: number | null
+  readonly y: number | null
+  readonly yaw: number | null
+
+  constructor() {
+    const q = new URLSearchParams(window.location.search)
+    const rawMap = q.get('map')
+    this.mapId = rawMap && rawMap in MAPS ? (rawMap as MapId) : null
+    const rawWeapon = q.get('weapon')
+    this.weapon = rawWeapon && WEAPON_ORDER.includes(rawWeapon as WeaponId) ? (rawWeapon as WeaponId) : null
+    this.nobots = q.has('nobots')
+    this.fixedStep = q.has('fixedstep')
+    this.pausedCapture = q.has('paused')
+    const num = (key: string): number | null => {
+      const v = Number(q.get(key))
+      return Number.isFinite(v) && q.get(key) !== null ? v : null
+    }
+    this.x = num('x')
+    this.z = num('z')
+    this.y = num('y')
+    this.yaw = num('yaw')
+  }
+})()
 
 try {
   boot()

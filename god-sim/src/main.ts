@@ -48,6 +48,13 @@ const AUTOSAVE_SECONDS = 30
 const START_ORBIT: OrbitState = { yaw: 0.6, pitch: 0.7, distance: 75 }
 /** Rain cast lasts as long as a storm would. */
 const RAIN_DURATION_SECONDS = 40
+/** QA capture aid (?speed=N): scales simulation time for evidence
+ * screenshots in the software-rendered harness (rAF there runs ~1 fps,
+ * which strangled the stage-3 night capture). Does not touch content. */
+const QA_SPEED = (() => {
+  const raw = Number(new URLSearchParams(window.location.search).get('speed') ?? '1')
+  return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 20) : 1
+})()
 
 const EVENT_TOASTS: Readonly<Record<string, string>> = {
   wolvesArrived: '🐺 Волки вышли на охоту! Жители прячутся по хижинам',
@@ -397,7 +404,7 @@ function boot(): void {
 
   let last = performance.now()
   function frame(now: number): void {
-    const dt = Math.min(0.1, (now - last) / 1000)
+    const dt = Math.min(0.1, (now - last) / 1000) * QA_SPEED
     last = now
 
     // Intro staging: darkness veil, island rise, flyby, the voice line.

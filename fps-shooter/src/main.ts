@@ -21,7 +21,7 @@ import {
   damageSoldierBot,
   type SoldierBot,
 } from './game/soldier'
-import { DIFFICULTIES } from './game/difficulty'
+import { profileToDifficulty } from './game/difficulty'
 import { createVitals, takeDamage, respawn, PLAYER_MAX_HP } from './game/playerVitals'
 import { createPlayerState, tickPlayer, jump, setCrouch } from './game/player'
 import { updateCamera, EYE_HEIGHT } from './game/fpsCamera'
@@ -111,20 +111,6 @@ function boot(): void {
   ui.settings.sensitivity.value = String(inv.sensitivity)
   ui.setSoundEnabled(inv.sound)
 
-  // Difficulty name ('rookie') predates the AI stage's 'novice' — same tier.
-  const diffProfile = DIFFICULTIES[inv.difficulty === 'rookie' ? 'novice' : inv.difficulty]
-
-  // ── Weapon systems: pooled particles + the hitbox pool (never rendered) ──
-  // The pool covers every combatant: enemies first (their indices are the
-  // kill targets), then teammates. Teammates block shots but take no damage.
-  const hitboxes: HitboxPool = createHitboxPool(ENEMY_COUNT + TEAMMATE_COUNT)
-  const particles = new ParticlePool(PARTICLE_CAPACITY)
-  scene.add(new PooledPoints(particles).points)
-  const rng = Math.random
-  const muzzleWorld = new THREE.Vector3()
-  const camDir = new THREE.Vector3()
-  const shotDir = new THREE.Vector3()
-
   // ── Battle state (rebuilt per match) ──
   let map: BuiltMap | null = null
   let player = createPlayerState()
@@ -137,6 +123,20 @@ function boot(): void {
   let paused = false
   let inBattle = false
   let stepDistance = 0
+  // Resolved per match start: a difficulty picked in the menu must apply to
+  // the next match without a page reload.
+  let diffProfile = profileToDifficulty(inv.difficulty)
+  // ── Weapon systems: pooled particles + the hitbox pool (never rendered) ──
+  // The pool covers every combatant: enemies first (their indices are the
+  // kill targets), then teammates. Teammates block shots but take no damage.
+  const hitboxes: HitboxPool = createHitboxPool(ENEMY_COUNT + TEAMMATE_COUNT)
+  const particles = new ParticlePool(PARTICLE_CAPACITY)
+  scene.add(new PooledPoints(particles).points)
+  const rng = Math.random
+  const muzzleWorld = new THREE.Vector3()
+  const camDir = new THREE.Vector3()
+  const shotDir = new THREE.Vector3()
+
   let templates: Awaited<ReturnType<typeof loadAssets>>['models'] extends Map<string, infer V> ? V[] : never[] = []
   let donorClips: THREE.AnimationClip[] = []
 
@@ -254,6 +254,9 @@ function boot(): void {
     btn.addEventListener('click', () => {
       inv.difficulty = btn.dataset.difficulty as ProfileSave['difficulty']
       ui.setDifficulty(inv.difficulty)
+      // Re-resolve the AI profile so the next match uses the new tier
+      // without a page reload.
+      diffProfile = profileToDifficulty(inv.difficulty)
       audio.play('ui')
       persist()
       ui.show('menu')

@@ -12,7 +12,7 @@ import {
   updateBotBrain,
   type BotVision,
 } from '../src/game/botAi'
-import { DIFFICULTIES, DIFFICULTY_LABELS, DIFFICULTY_ORDER, parseDifficulty } from '../src/game/difficulty'
+import { DIFFICULTIES, DIFFICULTY_LABELS, DIFFICULTY_ORDER, parseDifficulty, profileToDifficulty } from '../src/game/difficulty'
 import {
   createVitals,
   isRespawnReady,
@@ -71,6 +71,15 @@ describe('difficulty table', () => {
     expect(parseDifficulty('hardcore')).toBe('hardcore')
     expect(parseDifficulty('ultra')).toBe('novice')
     expect(parseDifficulty(null)).toBe('novice')
+  })
+
+  it('profileToDifficulty maps the save schema onto the AI table', () => {
+    // The save schema's 'rookie' predates the AI stage's 'novice' — same tier.
+    expect(profileToDifficulty('rookie')).toBe(DIFFICULTIES.novice)
+    expect(profileToDifficulty('veteran')).toBe(DIFFICULTIES.veteran)
+    expect(profileToDifficulty('hardcore')).toBe(DIFFICULTIES.hardcore)
+    // Unknown names fall back to novice rather than crashing a match.
+    expect(profileToDifficulty('ultra')).toBe(DIFFICULTIES.novice)
   })
 
   it('every level has a Russian label', () => {

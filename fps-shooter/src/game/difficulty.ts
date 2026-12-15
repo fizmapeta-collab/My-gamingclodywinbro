@@ -38,3 +38,12 @@ export function parseDifficulty(raw: string | null): DifficultyName {
     ? (raw as DifficultyName)
     : 'novice'
 }
+
+/**
+ * AI profile for a save-profile difficulty name. The save schema's 'rookie'
+ * predates the AI stage's 'novice' — same tier; unknown names fall back to
+ * novice. Pure, so a mid-session menu change re-resolves per match.
+ */
+export function profileToDifficulty(name: string): DifficultyProfile {
+  return DIFFICULTIES[parseDifficulty(name === 'rookie' ? 'novice' : name)]
+}

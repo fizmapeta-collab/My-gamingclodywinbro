@@ -2,7 +2,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'android/', 'god-sim/'] },
+  { ignores: ['dist/', 'node_modules/', 'android/', 'god-sim/', 'fps-shooter/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

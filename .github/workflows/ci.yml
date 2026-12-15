@@ -33,3 +33,17 @@ jobs:
       - run: npm --prefix god-sim run lint
       - run: npm --prefix god-sim run test
       - run: npm --prefix god-sim run build
+
+  # Third game (fps-shooter/) — its own configs, same deps from the root install.
+  fps-shooter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix fps-shooter run lint
+      - run: npm --prefix fps-shooter run test
+      - run: npm --prefix fps-shooter run build

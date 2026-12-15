@@ -51,11 +51,12 @@ function smooth(t: number): number {
 }
 
 /**
- * Lighting for a phase in [0, 1): 0 dawn, 0.25 noon, 0.5 dusk,
- * 0.75 midnight. Dawn/dusk get a warm tint.
+ * Lighting for a normalized phase in [0, 1): 0 dawn, 0.25 noon, 0.5 dusk,
+ * 0.75 midnight. Dawn/dusk get a warm tint. (The input is already wrapped —
+ * converting seconds happens in dayPhase, not here.)
  */
 export function lightingAt(phase: number): SkyLighting {
-  const p = dayPhase(phase)
+  const p = ((phase % 1) + 1) % 1
   const elevation = Math.sin(p * Math.PI * 2)
   const daylight = smooth(elevation)
   // Warm dawn/dusk band around the horizon crossings.

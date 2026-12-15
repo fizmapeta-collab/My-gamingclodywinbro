@@ -37,9 +37,6 @@ export function cameraPitchDelta(dyPixels: number, sensitivity = 0.005, maxAngle
 export interface TouchBindings {
   onMove: (dir: Vec2) => void
   onCamera: (yawDelta: number, pitchDelta: number) => void
-  onAttack: () => void
-  onDash: () => void
-  onAbility: () => void
 }
 
 interface ActivePointer {

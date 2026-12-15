@@ -100,7 +100,13 @@ function boot(): void {
 
   canvas.addEventListener('pointerdown', (e) => {
     audio.unlock()
-    canvas.setPointerCapture(e.pointerId)
+    // Capture may fail for an already-inactive pointer (e.g. synthetic QA
+    // events) — tracking below must still run.
+    try {
+      canvas.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore: pointer capture is an optimization, not a requirement.
+    }
     controller.pointerDown(e.pointerId, e.clientX, e.clientY)
   })
   canvas.addEventListener('pointermove', (e) => controller.pointerMove(e.pointerId, e.clientX, e.clientY, tool))
